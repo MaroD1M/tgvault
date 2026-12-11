@@ -1,0 +1,29 @@
+# Synology / 预构建镜像部署（不在 NAS 上构建）
+# 用法：
+#   TGV_IMAGE=ghcr.io/<owner>/<repo>:latest docker compose -f docker-compose.nas.yml up -d
+# 或把 image 改成导出的本地标签：tgvault:local
+services:
+  tgvault:
+    image: ${TGV_IMAGE:-tgvault:local}
+    container_name: tgvault
+    restart: unless-stopped
+    environment:
+      - TGV_DATA_DIR=/data
+      - TGV_DB_PATH=/data/db/tgvault.db
+      - TGV_BOT_API_BASE=http://127.0.0.1:8081
+      - TZ=${TGV_TZ:-UTC}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ${TGV_DATA_DIR_HOST:-./data}:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

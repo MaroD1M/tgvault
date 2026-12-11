@@ -1,0 +1,170 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+    margin: 0;
+  }
+  body {
+    @apply bg-bg text-slate-100 antialiased;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1 rounded-lg px-3 py-2 text-sm font-medium transition;
+  }
+  .btn-primary {
+    @apply btn bg-accent text-white hover:brightness-110 disabled:opacity-50;
+  }
+  .btn-ghost {
+    @apply btn bg-panel2 text-slate-200 hover:bg-slate-700;
+  }
+  .card {
+    @apply rounded-xl bg-panel p-4 shadow-lg shadow-black/20;
+  }
+  .input {
+    @apply w-full rounded-lg border border-slate-700 bg-bg px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent;
+  }
+  .label {
+    @apply mb-1 block text-xs font-medium text-muted;
+  }
+}
+
+:root {
+  --color-bg: 14 22 33;
+  --color-panel: 23 33 43;
+  --color-panel2: 31 43 56;
+  --color-accent: 42 171 238;
+  --color-muted: 138 154 168;
+  color-scheme: dark;
+}
+
+html[data-theme="dark"] {
+  --color-bg: 14 22 33;
+  --color-panel: 23 33 43;
+  --color-panel2: 31 43 56;
+  --color-accent: 42 171 238;
+  --color-muted: 138 154 168;
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --color-bg: 242 245 248;
+  --color-panel: 255 255 255;
+  --color-panel2: 238 242 246;
+  --color-accent: 42 171 238;
+  --color-muted: 91 107 122;
+  color-scheme: light;
+}
+
+html[data-theme="light"] body {
+  background-color: #f2f5f8;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .bg-bg {
+  background-color: #f2f5f8 !important;
+}
+
+html[data-theme="light"] .bg-panel {
+  background-color: #ffffff !important;
+}
+
+html[data-theme="light"] .bg-panel2 {
+  background-color: #eef2f6 !important;
+}
+
+html[data-theme="light"] .bg-panel2\/50 {
+  background-color: rgb(238 242 246 / 0.5) !important;
+}
+
+html[data-theme="light"] .bg-panel2\/60 {
+  background-color: rgb(238 242 246 / 0.6) !important;
+}
+
+html[data-theme="light"] .text-muted {
+  color: #5b6b7a !important;
+}
+
+html[data-theme="light"] .input {
+  background-color: #f2f5f8 !important;
+  border-color: #d5dee7 !important;
+}
+
+html[data-theme="light"] .card {
+  background-color: #ffffff !important;
+}
+
+html[data-theme="light"] .btn-ghost {
+  background-color: #eef2f6 !important;
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .text-white,
+html[data-theme="light"] .text-slate-100,
+html[data-theme="light"] .text-slate-200 {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .text-slate-300 {
+  color: #334155 !important;
+}
+
+html[data-theme="light"] .bg-accent.text-white {
+  color: #ffffff !important;
+}
+
+html[data-theme="light"] .nav-item {
+  color: #334155 !important;
+}
+
+html[data-theme="light"] .router-link-active.nav-item,
+html[data-theme="light"] .lang-active {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .divide-slate-800 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #d5dee7 !important;
+}
+
+html[data-theme="light"] .text-red-300 {
+  color: #b91c1c !important;
+}
+
+html[data-theme="light"] .text-emerald-300 {
+  color: #047857 !important;
+}
+
+html[data-theme="light"] .text-yellow-300 {
+  color: #a16207 !important;
+}
+
+html[data-theme="light"] .border-slate-800,
+html[data-theme="light"] .border-slate-700,
+html[data-theme="light"] .border-slate-600 {
+  border-color: #d5dee7 !important;
+}
+
+html[data-theme="light"] .hover\:text-slate-200:hover,
+html[data-theme="light"] .hover\:text-slate-300:hover,
+html[data-theme="light"] .hover\:text-white:hover {
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .hover\:bg-slate-700:hover {
+  background-color: #e2e8f0 !important;
+}
+
+html[data-theme="light"] .hover\:bg-panel2:hover {
+  background-color: #e2e8f0 !important;
+}
+
+html[data-theme="light"] .card {
+  box-shadow: 0 8px 24px rgb(15 23 42 / 0.08);
+}
