@@ -23,6 +23,7 @@ _group_buffers: dict[str, list[Any]] = {}
 _group_tasks: dict[str, asyncio.Task] = {}
 _rate_limiter = RateLimiter()
 _notified_message_ids: set[int] = set()
+_pushed_message_ids: set[int] = set()
 
 
 async def get_bot() -> Any:
@@ -181,6 +182,31 @@ async def _notify_admin_message(full: Any, media_count: int) -> None:
             _notified_message_ids.add(msg_id)
     except Exception as exc:  # noqa: BLE001
         log.warning("notify_admin_failed", error=str(exc), message_id=msg_id)
+
+
+async def _notify_web_push(full: Any, media_count: int) -> None:
+    """归档成功后按开关向 Web Push 订阅推送；best-effort，且按 message id 去重。"""
+    if full is None:
+        return
+    msg_id = getattr(full, "id", None)
+    if msg_id is not None and msg_id in _pushed_message_ids:
+        return
+    try:
+        from tgvault.db import push_repo
+        from tgvault.settings.service import get_settings_service
+        from tgvault.web import push_routes
+
+        svc = get_settings_service()
+        if not svc.get_web_push_on_ingest():
+            return
+        if not push_repo.list_subscriptions():
+            return
+        payload = push_routes.build_message_payload(full, media_count, svc.get_language())
+        if msg_id is not None:
+            _pushed_message_ids.add(msg_id)
+        await asyncio.to_thread(push_routes.send_to_all, payload)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("web_push_failed", error=str(exc), message_id=msg_id)
 
 
 def _enforce_rate_limit(message: Any) -> dict | None:
@@ -368,6 +394,7 @@ async def process_message(message: Any, *, account_id: int | None = None) -> dic
     _enqueue_custom_emojis(data)
     log.info("ingest_stored", message_id=msg_id, media=media_count)
     await _notify_admin_message(full, media_count)
+    await _notify_web_push(full, media_count)
     return {"decision": "allow", "message_id": msg_id, "media": media_count}
 
 
@@ -410,6 +437,7 @@ async def process_media_group(messages: list[Any], *, account_id: int | None = N
     _enqueue_custom_emojis(base)
     log.info("ingest_album_stored", message_id=msg_id, media=media_count, parts=len(messages))
     await _notify_admin_message(full, media_count)
+    await _notify_web_push(full, media_count)
     return {"decision": "allow", "message_id": msg_id, "media": media_count, "parts": len(messages)}
 
 
@@ -648,6 +676,7 @@ async def stop() -> None:
     _group_buffers.clear()
     _rate_limiter.clear()
     _notified_message_ids.clear()
+    _pushed_message_ids.clear()
     if task is not None and not task.done():
         task.cancel()
         try:

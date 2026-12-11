@@ -22,10 +22,10 @@ def image_thumb(src: Path, dest: Path, max_px: int = 512) -> Path:
     from PIL import Image
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(src) as im:
-        im = im.convert("RGBA") if im.mode in ("P", "RGBA", "LA") else im.convert("RGB")
-        im.thumbnail((max_px, max_px))
-        im.save(dest, format="WEBP", quality=82)
+    with Image.open(src) as opened:
+        image = opened.convert("RGBA") if opened.mode in ("P", "RGBA", "LA") else opened.convert("RGB")
+        image.thumbnail((max_px, max_px))
+        image.save(dest, format="WEBP", quality=82)
     return dest
 
 
@@ -36,4 +36,30 @@ def video_thumb(src: Path, dest: Path, at_sec: int = 1, max_px: int = 512) -> Pa
         "-frames:v", "1", "-vf", f"scale={max_px}:-1", str(dest),
     ]
     subprocess.run(cmd, check=True, capture_output=True)
+    return dest
+
+
+def pdf_thumb(src: Path, dest: Path, max_px: int = 512) -> Path:
+    """渲染 PDF 首页为 WebP；加密/损坏文件抛出异常由调用方降级。"""
+    import pypdfium2 as pdfium
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    document = pdfium.PdfDocument(str(src))
+    try:
+        page = document[0]
+        try:
+            width, height = page.get_size()
+            longest = max(float(width), float(height), 1.0)
+            scale = max(float(max_px) / longest, 0.01)
+            bitmap = page.render(scale=scale)
+            try:
+                image = bitmap.to_pil()
+                image.thumbnail((max_px, max_px))
+                image.convert("RGB").save(dest, format="WEBP", quality=82)
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+    finally:
+        document.close()
     return dest

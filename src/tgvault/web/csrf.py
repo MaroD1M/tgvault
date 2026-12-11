@@ -54,7 +54,7 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                     _set_csrf_cookie(request, response)
                 return response
 
-        response = await call_next(request)
+        out = await call_next(request)
         if not cookie_token:
-            _set_csrf_cookie(request, response)
-        return response
+            _set_csrf_cookie(request, out)
+        return out

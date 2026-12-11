@@ -130,7 +130,7 @@ def test_fresh_alembic_migration_has_telegram_thumb_column(tmp_path, monkeypatch
     assert "telegram_thumb_file_id" in _table_columns(db_path, "media")
     with sqlite3.connect(db_path) as conn:
         version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-    assert version == "0003"
+    assert version == "0004"
 
 
 # ------------------------------------------------------------------ worker
@@ -256,6 +256,39 @@ def test_worker_falls_back_when_telegram_thumb_fails(tmp_path, monkeypatch):
     assert ready is not None and ready.status == "ready"
     assert ready.thumb_path == str(fallback)
     assert called["local"] is True
+
+
+def test_pdf_thumb_renders_first_page(tmp_path):
+    from tgvault.media import thumbs
+
+    src = tmp_path / "sample.pdf"
+    Image.new("RGB", (600, 900), (240, 240, 240)).save(src, "PDF")
+    out = thumbs.pdf_thumb(src, tmp_path / "pdf.webp", max_px=200)
+
+    assert out.is_file()
+    with Image.open(out) as image:
+        assert image.format == "WEBP"
+        assert max(image.size) <= 200
+
+
+def test_worker_pdf_document_uses_pdf_thumbnail(tmp_path):
+    src = tmp_path / "doc.pdf"
+    Image.new("RGB", (800, 1200), (255, 255, 255)).save(src, "PDF")
+
+    out = worker._make_thumb(
+        src,
+        77,
+        "document",
+        None,
+        "application/pdf",
+        180,
+        "webp",
+        tmp_path,
+    )
+
+    assert out is not None and out.is_file()
+    with Image.open(out) as image:
+        assert image.format == "WEBP"
 
 
 def test_telegram_thumb_helper_never_raises(monkeypatch):

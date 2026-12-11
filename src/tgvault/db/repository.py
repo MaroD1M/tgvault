@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import selectinload
 
-from tgvault.db.models import Account, Media, Message, utcnow
+from tgvault.db.models import Account, Chat, Media, Message, utcnow
 from tgvault.db.session import session_scope
 from tgvault.dto import MessageData
 
@@ -33,6 +31,32 @@ def ensure_account(
         return row.id
 
 
+def _upsert_chat(db, data: MessageData) -> None:
+    chat = db.scalar(
+        select(Chat).where(
+            Chat.account_id == data.account_id,
+            Chat.tg_chat_id == data.tg_chat_id,
+        )
+    )
+    if chat is None:
+        db.add(
+            Chat(
+                account_id=data.account_id,
+                tg_chat_id=data.tg_chat_id,
+                type=data.chat_type or "unknown",
+                title=data.chat_title,
+                username=data.chat_username,
+            )
+        )
+        return
+    if data.chat_type and data.chat_type != chat.type:
+        chat.type = data.chat_type
+    if data.chat_title and data.chat_title != chat.title:
+        chat.title = data.chat_title
+    if data.chat_username and data.chat_username != chat.username:
+        chat.username = data.chat_username
+
+
 def media_for_message(message_id: int) -> list[Media]:
     with session_scope() as db:
         return list(
@@ -45,6 +69,51 @@ def get_message(message_id: int) -> Message | None:
         return db.scalar(
             select(Message).options(selectinload(Message.media)).where(Message.id == message_id)
         )
+
+
+def list_source_chats(limit: int = 100) -> list[dict]:
+    """按来源 tg_chat_id 聚合消息；聊天标题来自 chats 表（缺失时回退 ID）。"""
+    with session_scope() as db:
+        rows = db.execute(
+            select(
+                Message.tg_chat_id,
+                func.count(Message.id),
+                func.max(Message.date),
+                Chat.type,
+                Chat.title,
+                Chat.username,
+            )
+            .select_from(Message)
+            .outerjoin(
+                Chat,
+                and_(
+                    Chat.account_id == Message.account_id,
+                    Chat.tg_chat_id == Message.tg_chat_id,
+                ),
+            )
+            .where(Message.is_deleted.is_(False))
+            .group_by(
+                Message.tg_chat_id,
+                Chat.type,
+                Chat.title,
+                Chat.username,
+            )
+            .order_by(func.max(Message.date).desc())
+            .limit(limit)
+        ).all()
+    out: list[dict] = []
+    for chat_id, count, last_date, chat_type, title, username in rows:
+        out.append(
+            {
+                "tg_chat_id": chat_id,
+                "message_count": count,
+                "last_date": last_date.isoformat() if last_date is not None else None,
+                "type": chat_type or "unknown",
+                "title": title or f"Chat {chat_id}",
+                "username": username,
+            }
+        )
+    return out
 
 
 def mark_media_downloading(media_id: int) -> None:
@@ -60,6 +129,7 @@ def upsert_message(data: MessageData) -> int:
     TODO(M1): 实现完整 upsert（先查后写或 on_conflict），并触发 FTS 索引同步。
     """
     with session_scope() as db:
+        _upsert_chat(db, data)
         existing = db.scalar(
             select(Message).where(
                 Message.account_id == data.account_id,

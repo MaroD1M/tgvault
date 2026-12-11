@@ -21,6 +21,15 @@ export interface ListResult<T> {
   items: T[];
 }
 
+export interface SourceChat {
+  tg_chat_id: number;
+  message_count: number;
+  last_date: string | null;
+  type: string;
+  title: string;
+  username: string | null;
+}
+
 export interface SearchOptions {
   limit?: number;
   offset?: number;
@@ -112,6 +121,68 @@ export interface PublicShare {
   messages: PublicMessage[];
 }
 
+export interface StorageInfo {
+  data_dir: string;
+  db_bytes: number;
+  media_bytes: number;
+  media_count: number;
+  backups_count: number;
+  backups_bytes: number;
+  disk_total?: number;
+  disk_free?: number;
+  disk?: { total: number; free: number; used?: number } | null;
+}
+
+export interface AboutInfo {
+  version: string;
+  license: string;
+  python: string;
+  sqlite_version?: string;
+  sqlite?: string;
+  db_path: string;
+}
+
+export interface BackupItem {
+  name: string;
+  size_bytes?: number;
+  size?: number;
+  mtime: number | string | null;
+}
+
+export interface BackupsResult {
+  items: BackupItem[];
+}
+
+export interface SettingsExport {
+  version?: string | number;
+  exported_at?: string;
+  settings: Record<string, unknown>;
+}
+
+export interface PushConfig {
+  public_key: string;
+  enabled: boolean;
+}
+
+export interface PushSubscribeBody {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  user_agent?: string;
+}
+
+export interface PushErrorItem {
+  endpoint: string;
+  status?: number | null;
+  error: string | null;
+}
+
+export interface PushTestResult {
+  total: number;
+  sent: number;
+  failed: number;
+  errors: PushErrorItem[];
+}
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const CSRF_COOKIE = "tgv_csrf";
 const CSRF_HEADER = "X-CSRF-Token";
@@ -176,9 +247,13 @@ export const api = {
   setupComplete: (body: Record<string, unknown>) =>
     request("/setup/complete", { method: "POST", body: JSON.stringify(body) }),
 
-  messages: (limit = 50, cursor?: number | null) => {
+  listChats: (limit = 100): Promise<ListResult<SourceChat>> =>
+    request(`/chats?limit=${limit}`),
+
+  messages: (limit = 50, cursor?: number | null, chatId?: number | null) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (cursor != null) params.set("cursor", String(cursor));
+    if (chatId != null) params.set("chat_id", String(chatId));
     return request(`/messages?${params.toString()}`);
   },
 
@@ -268,12 +343,33 @@ export const api = {
   getSettings: () => request("/settings"),
   putSettings: (body: Record<string, unknown>) =>
     request("/settings", { method: "PUT", body: JSON.stringify(body) }),
+  exportSettings: (): Promise<SettingsExport> => request("/settings/export"),
+  importSettings: (body: Record<string, unknown>) =>
+    request<{ applied: number; skipped: number }>("/settings/import", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getStorage: (): Promise<StorageInfo> => request("/storage"),
+  getAbout: (): Promise<AboutInfo> => request("/about"),
+  listBackups: (): Promise<BackupsResult> => request("/backups"),
+  createBackup: (): Promise<{ path: string; size_bytes?: number; size?: number }> =>
+    request("/backup", { method: "POST" }),
   putSecrets: (body: Record<string, unknown>) =>
     request("/settings/secrets", { method: "PUT", body: JSON.stringify(body) }),
   setProxy: (url: string) =>
     request("/settings/proxy", { method: "PUT", body: JSON.stringify({ url }) }),
   clearProxy: () => request("/settings/proxy", { method: "DELETE" }),
   testSettings: () => request("/settings/test", { method: "POST" }),
+
+  pushConfig: (): Promise<PushConfig> => request("/push/config"),
+  pushSubscribe: (body: PushSubscribeBody) =>
+    request("/push/subscribe", { method: "POST", body: JSON.stringify(body) }),
+  pushUnsubscribe: (endpoint: string) =>
+    request("/push/unsubscribe", {
+      method: "POST",
+      body: JSON.stringify({ endpoint }),
+    }),
+  pushTest: (): Promise<PushTestResult> => request("/push/test", { method: "POST" }),
 
   getMode: () => request("/access/mode"),
   setMode: (mode: string) =>

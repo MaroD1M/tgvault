@@ -47,6 +47,23 @@ async function submit() {
         <p class="mt-1 text-sm text-muted">{{ t("setup.tokenHint") }}</p>
       </div>
 
+      <details class="rounded-lg border border-slate-800 bg-panel2/50 px-3 py-2 text-sm">
+        <summary class="cursor-pointer select-none text-slate-200">{{ t("setup.prepare") }}</summary>
+        <ul class="mt-2 space-y-1 text-xs text-muted">
+          <li>
+            Bot Token:
+            <a class="text-accent underline" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a>
+            — {{ t("setup.botTokenHelp") }}
+          </li>
+          <li>
+            api_id / api_hash:
+            <a class="text-accent underline" href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org/apps</a>
+            — {{ t("setup.apiHelp") }}
+          </li>
+          <li>{{ t("setup.tokenHelp") }} <code class="rounded bg-bg px-1">/data/SETUP_TOKEN</code></li>
+        </ul>
+      </details>
+
       <div class="grid gap-3 md:grid-cols-2">
         <div class="md:col-span-2">
           <label class="label">{{ t("setup.token") }}</label>
@@ -61,17 +78,24 @@ async function submit() {
           <input v-model="form.admin_password" type="password" class="input" />
         </div>
         <div class="md:col-span-2">
-          <label class="label">{{ t("setup.botToken") }}</label>
+          <label class="label">
+            {{ t("setup.botToken") }}
+            <a class="text-accent underline" href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">BotFather</a>
+          </label>
           <input v-model="form.bot_token" class="input" placeholder="123456:ABC..." />
         </div>
         <div>
-          <label class="label">api_id</label>
+          <label class="label">
+            api_id
+            <a class="text-accent underline" href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a>
+          </label>
           <input v-model="form.api_id" class="input" />
         </div>
         <div>
           <label class="label">api_hash</label>
           <input v-model="form.api_hash" class="input" />
         </div>
+        <p class="text-xs text-muted md:col-span-2">{{ t("setup.apiHint") }}</p>
         <div>
           <label class="label">{{ t("settings.language") }}</label>
           <select :value="form.language" class="input" @change="onLanguageChange(($event.target as HTMLSelectElement).value)">

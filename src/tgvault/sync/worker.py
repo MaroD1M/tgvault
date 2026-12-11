@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import shutil
+import time
+import weakref
 from pathlib import Path
+from typing import cast
 
 from tgvault.config import get_settings
 from tgvault.logging import get_logger
@@ -14,12 +18,227 @@ from tgvault.sync import queue
 
 log = get_logger(__name__)
 
+BATCH_LIMIT = 20
+TMP_CLEANUP_INTERVAL = 600.0
+_USAGE_TTL = 60.0
+
+# 每个事件循环持有自己的并发闸门，避免测试/多循环之间互相绑定。
+_SEMAPHORES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_usage_cache: dict[str, object] = {"path": None, "bytes": 0, "ts": 0.0}
+_last_tmp_cleanup = 0.0
+
+
+def _setting_int(key: str, fallback: int) -> int:
+    """数据库设置为准，缺失/非法时回退到 Settings 默认值。"""
+    try:
+        from tgvault.settings.service import get_settings_service
+
+        raw = get_settings_service().get_plain(key)
+    except Exception:  # noqa: BLE001 - 数据库不可用时用配置默认值
+        return fallback
+    if raw is None or raw == "":
+        return fallback
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _setting_str(key: str, fallback: str) -> str:
+    try:
+        from tgvault.settings.service import get_settings_service
+
+        raw = get_settings_service().get_plain(key)
+    except Exception:  # noqa: BLE001
+        return fallback
+    return str(raw) if raw else fallback
+
+
+def _concurrency(key: str, fallback: int) -> int:
+    return max(1, _setting_int(key, fallback))
+
+
+def _semaphore(name: str, limit: int) -> asyncio.Semaphore:
+    limit = max(1, int(limit))
+    loop = asyncio.get_running_loop()
+    per_loop = _SEMAPHORES.setdefault(loop, {})
+    entry = per_loop.get(name)
+    if entry is None or entry[0] != limit:
+        entry = (limit, asyncio.Semaphore(limit))
+        per_loop[name] = entry
+    return entry[1]
+
+
+def _transcode_semaphore() -> asyncio.Semaphore:
+    settings = get_settings()
+    return _semaphore(
+        "transcode",
+        _concurrency("transcode_concurrency", settings.transcode_concurrency),
+    )
+
+
+def _max_disk_mb() -> int:
+    return max(0, _setting_int("max_disk_mb", get_settings().max_disk_mb))
+
+
+def _tmp_ttl_hours() -> float:
+    return float(max(0, _setting_int("tmp_ttl_hours", get_settings().tmp_ttl_hours)))
+
+
+def _dir_size(root: Path) -> int:
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for name in filenames:
+            try:
+                total += os.path.getsize(os.path.join(dirpath, name))
+            except OSError:
+                continue
+    return total
+
+
+def _media_usage(media_dir: Path, *, force: bool = False) -> int:
+    """缓存 media 目录占用（默认 60s 刷新一次），避免每个 job 全量 walk。"""
+    now = time.monotonic()
+    if (
+        not force
+        and _usage_cache["path"] == str(media_dir)
+        and now - cast(float, _usage_cache["ts"]) < _USAGE_TTL
+    ):
+        return cast(int, _usage_cache["bytes"])
+    size = _dir_size(media_dir) if media_dir.exists() else 0
+    _usage_cache.update(path=str(media_dir), bytes=size, ts=now)
+    return size
+
+
+def _adjust_usage(delta: int) -> None:
+    if _usage_cache["path"] is not None and delta:
+        _usage_cache["bytes"] = max(0, cast(int, _usage_cache["bytes"]) + int(delta))
+
+
+def _reset_usage_cache() -> None:
+    _usage_cache.update(path=None, bytes=0, ts=0.0)
+
+
+def _expected_size(payload: dict, media) -> int:
+    local_path = payload.get("local_path")
+    if local_path:
+        try:
+            path = Path(local_path)
+            if path.is_file():
+                return path.stat().st_size
+        except OSError:
+            pass
+    try:
+        return int(getattr(media, "size_bytes", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _disk_quota_error(media_dir: Path, incoming: int) -> str | None:
+    """max_disk_mb>0 时返回配额错误文案；仅阻止新下载，不删除已有文件。"""
+    limit_mb = _max_disk_mb()
+    if limit_mb <= 0:
+        return None
+    limit = limit_mb * 1024 * 1024
+    current = _media_usage(media_dir)
+    if current >= limit or current + max(0, int(incoming or 0)) > limit:
+        return "磁盘配额已满"
+    return None
+
+
+def _resolve_tmp_dir(path: Path) -> Path | None:
+    path = Path(path)
+    if path.name == "tmp":
+        return path
+    candidate = path / "tmp"
+    if candidate.is_dir():
+        return candidate
+    return None
+
+
+def _cleanup_tmp(
+    path: Path, ttl_hours: float | None = None, now: float | None = None
+) -> int:
+    """删除 tmp 目录中 mtime 超过 ttl 的普通文件；单个失败不影响其它文件。"""
+    root = _resolve_tmp_dir(path)
+    if root is None:
+        return 0
+    if ttl_hours is None:
+        ttl_hours = _tmp_ttl_hours()
+    current = time.time() if now is None else float(now)
+    cutoff = current - max(0.0, float(ttl_hours)) * 3600
+    removed = 0
+    try:
+        entries = list(root.rglob("*"))
+    except OSError as exc:
+        log.warning("tmp_cleanup_scan_failed", path=str(root), error=str(exc))
+        return 0
+    for entry in entries:
+        try:
+            if not entry.is_file():
+                continue
+            if entry.stat().st_mtime < cutoff:
+                entry.unlink()
+                removed += 1
+        except OSError as exc:
+            log.warning("tmp_cleanup_file_failed", path=str(entry), error=str(exc))
+    if removed:
+        log.info("tmp_cleanup_done", path=str(root), removed=removed)
+    return removed
+
+
+def _maybe_cleanup_tmp(
+    media_dir: Path, *, force: bool = False, now: float | None = None
+) -> int:
+    global _last_tmp_cleanup
+    current = time.monotonic() if now is None else float(now)
+    if (
+        not force
+        and _last_tmp_cleanup
+        and current - _last_tmp_cleanup < TMP_CLEANUP_INTERVAL
+    ):
+        return 0
+    _last_tmp_cleanup = current
+    return _cleanup_tmp(Path(media_dir) / "tmp")
+
+
+async def _process_jobs(jobs: list) -> None:
+    settings = get_settings()
+    download_sem = _semaphore(
+        "download",
+        _concurrency("download_concurrency", settings.download_concurrency),
+    )
+    transcode_sem = _semaphore(
+        "transcode",
+        _concurrency("transcode_concurrency", settings.transcode_concurrency),
+    )
+
+    async def run_one(job) -> None:
+        sem = download_sem if job.type in ("download", "custom_emoji") else transcode_sem
+        async with sem:
+            try:
+                await _handle(job.type, job.payload_json)
+                queue.finish(job.id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("job_failed", job_id=job.id, type=job.type, error=str(exc))
+                queue.fail(
+                    job.id, str(exc), retry_after=getattr(exc, "retry_after", None)
+                )
+
+    await asyncio.gather(*(run_one(job) for job in jobs))
+
 
 async def run_worker(poll_interval: float = 2.0) -> None:
     log.info("media_worker_started")
+    settings = get_settings()
     while True:
         try:
-            jobs = queue.claim(limit=5)
+            _maybe_cleanup_tmp(settings.media_dir)
+        except Exception as exc:  # noqa: BLE001 - 清理失败不退出 worker
+            log.warning("tmp_cleanup_failed", error=str(exc))
+
+        try:
+            jobs = queue.claim(limit=BATCH_LIMIT)
         except Exception as exc:  # noqa: BLE001
             log.warning("queue_claim_failed", error=str(exc))
             await asyncio.sleep(poll_interval)
@@ -27,13 +246,7 @@ async def run_worker(poll_interval: float = 2.0) -> None:
         if not jobs:
             await asyncio.sleep(poll_interval)
             continue
-        for job in jobs:
-            try:
-                await _handle(job.type, job.payload_json)
-                queue.finish(job.id)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("job_failed", job_id=job.id, type=job.type, error=str(exc))
-                queue.fail(job.id, str(exc), retry_after=getattr(exc, "retry_after", None))
+        await _process_jobs(jobs)
 
 
 async def _handle(job_type: str, payload: dict) -> None:
@@ -58,12 +271,27 @@ async def _download(payload: dict) -> None:
         return
 
     settings = get_settings()
-    tmp_dir = settings.media_dir / "tmp"
+    media_dir = settings.media_dir
+    expected = _expected_size(payload, media)
+    quota_error = _disk_quota_error(media_dir, expected)
+    if quota_error:
+        repository.mark_media_failed(media_id, quota_error)
+        log.warning("media_disk_quota", media_id=media_id, size=expected)
+        return
+
+    tmp_dir = media_dir / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     repository.mark_media_downloading(media_id)
 
     try:
         tmp_path, size = await _fetch(payload, media, tmp_dir)
+
+        quota_error = _disk_quota_error(media_dir, size)
+        if quota_error:
+            tmp_path.unlink(missing_ok=True)
+            repository.mark_media_failed(media_id, quota_error)
+            log.warning("media_disk_quota", media_id=media_id, size=size)
+            return
 
         limit_mb = _max_file_size_mb()
         if limit_mb > 0 and size > limit_mb * 1024 * 1024:
@@ -73,22 +301,26 @@ async def _download(payload: dict) -> None:
             log.warning("media_too_large", media_id=media_id, size=size, limit_mb=limit_mb)
             return
 
-        digest, blob = dedup.put_blob(tmp_path, settings.media_dir / "blobs")
+        digest = dedup.sha256_of(tmp_path)
+        new_blob = not (media_dir / "blobs" / digest).exists()
+        digest, blob = dedup.put_blob(tmp_path, media_dir / "blobs", digest=digest)
 
-        thumb_path = None
-        if getattr(media, "telegram_thumb_file_id", None) and payload.get("source", "bot") == "bot":
-            thumb_path = await _telegram_thumb(media, tmp_dir, settings)
-        if thumb_path is None:
-            thumb_path = await asyncio.to_thread(
-                _make_thumb,
-                blob,
-                media_id,
-                media.kind,
-                media.sticker_format,
-                settings.thumb_max_px,
-                settings.sticker_format,
-                settings.media_dir,
-            )
+        async with _transcode_semaphore():
+            thumb_path = None
+            if getattr(media, "telegram_thumb_file_id", None) and payload.get("source", "bot") == "bot":
+                thumb_path = await _telegram_thumb(media, tmp_dir, settings)
+            if thumb_path is None:
+                thumb_path = await asyncio.to_thread(
+                    _make_thumb,
+                    blob,
+                    media_id,
+                    media.kind,
+                    media.sticker_format,
+                    media.mime,
+                    _setting_int("thumb_max_px", settings.thumb_max_px),
+                    _setting_str("sticker_format", settings.sticker_format),
+                    media_dir,
+                )
 
         repository.mark_media_ready(
             media_id,
@@ -96,6 +328,8 @@ async def _download(payload: dict) -> None:
             blob_path=str(blob),
             thumb_path=str(thumb_path) if thumb_path else None,
         )
+        if new_blob:
+            _adjust_usage(size)
         log.info("media_ready", media_id=media_id, size=size, sha256=digest[:12])
         await _notify(repository.get_message(media.message_id))
     except Exception:
@@ -166,7 +400,10 @@ async def _telegram_thumb(media, tmp_dir: Path, settings) -> Path | None:
 
         dest = settings.media_dir / "thumbs" / f"{media_id}.webp"
         return await asyncio.to_thread(
-            thumbs.image_thumb, tmp_path, dest, settings.thumb_max_px
+            thumbs.image_thumb,
+            tmp_path,
+            dest,
+            _setting_int("thumb_max_px", settings.thumb_max_px),
         )
     except Exception as exc:  # noqa: BLE001 - 缩略图失败不应影响下载任务
         log.warning("telegram_thumb_failed", media_id=media_id, error=str(exc))
@@ -201,6 +438,7 @@ def _make_thumb(
     media_id: int,
     kind: str,
     sticker_format: str | None,
+    mime: str | None,
     max_px: int,
     sticker_target: str,
     media_dir: Path,
@@ -212,6 +450,10 @@ def _make_thumb(
             )
         if kind in ("photo", "sticker"):
             return thumbs.image_thumb(
+                blob, media_dir / "thumbs" / f"{media_id}.webp", max_px=max_px
+            )
+        if kind == "document" and (mime or "").lower() == "application/pdf":
+            return thumbs.pdf_thumb(
                 blob, media_dir / "thumbs" / f"{media_id}.webp", max_px=max_px
             )
         if kind in ("video", "animation", "video_note"):
@@ -236,7 +478,7 @@ async def _transcode(payload: dict) -> None:
         settings.media_dir / "stickers",
         media.id,
         media.sticker_format,
-        settings.sticker_format,
+        _setting_str("sticker_format", settings.sticker_format),
     )
     repository.mark_media_ready(
         media.id,
@@ -374,7 +616,7 @@ async def _custom_emoji(payload: dict) -> None:
             fmt,
             mime,
             settings.media_dir / "custom_emojis" / f"{safe_id}.webp",
-            settings.thumb_max_px,
+            _setting_int("thumb_max_px", settings.thumb_max_px),
         )
         custom_emojis.mark_ready(
             cid, str(blob), str(thumb) if thumb else None, mime

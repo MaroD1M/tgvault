@@ -5,7 +5,7 @@
 | 资产 | 威胁 | 缓解 |
 |---|---|---|
 | Bot Token | 泄露=他人可操纵 bot | 仅数据库加密/容器内、不写日志、可轮换 |
-| 归档数据 | 越权访问 / 泄露 | 登录鉴权、媒体路由鉴权（分享令牌限权为**计划**） |
+| 归档数据 | 越权访问 / 泄露 | 登录鉴权、媒体路由鉴权、分享令牌 scope 限权 |
 | 数据库 | 损坏/丢失 | WAL、定时备份、校验 |
 | 主机磁盘 | 物理/云盘泄露 | 建议全盘加密；敏感场景可加密卷 |
 
@@ -64,13 +64,16 @@
 - `.env` 不入库、不打日志；`config` 中的密钥字段用环境变量覆盖。
 - 机密（bot_token/api_hash/管理员密码哈希等）使用 `cryptography.Fernet` 加密入库
   （密钥文件 `data/encryption.key`，需与数据库一并备份）。
-- 日志脱敏：token、密码、代理 URL 永不入日志。
+- 日志脱敏：Bot Token、密码、代理 URL 永不入日志。
+- **例外**：首启 `setup_token` 在未引导阶段会输出到启动日志（便于群晖等环境获取），引导完成后文件删除；
+  请限制日志访问，不要公开上传容器日志。
+- Web Push：VAPID 私钥加密存 `secrets`；订阅包含浏览器 endpoint/密钥，仅本地数据库；仅 HTTPS/localhost 可用。
 - 代理 URL 加密存 `secrets`；为 proxychains 生成的 `/data/bot-api/proxychains.conf` 含明文代理凭据，
   文件权限 0600、仅本地卷；清除代理时删除。该方案依赖 LD_PRELOAD，属实验性，需实机验证。
 
 ### 3.5 依赖与供应链
 
-- 固定基础镜像版本；Python 依赖暂无锁文件。`pip-audit`/许可证扫描可本地运行，**尚未接入 CI**。
+- 固定基础镜像版本；Python 依赖使用 `requirements.lock`；CI 运行 `pip-audit`。
 - 不引入来源不明的二进制。
 - Dockerfile / `docker-compose.yml` / Docker workflow 默认固定 `BOT_API_REF=5df614c91dab8662cfbb24a501ec89949fdcfebb`；可用仓库变量覆盖。仍需在实机验证构建与上游兼容性。
 - **验证范围**：Docker 镜像构建、真实 Telegram/Local Bot API 均**未在本环境验证**。

@@ -32,12 +32,11 @@
 
 ## 3. 浏览
 
-- **消息流**：`/` 显示全部归档（当前一次加载最新消息，分页/无限滚动为**计划**）。
+- **消息流**：`/` 显示全部归档；虚拟滚动 + cursor 增量加载。
 - **来源徽标**：气泡上方的小胶囊显示“转发自 / 来自频道”。
 - **回复/引用/主题**：显示“回复 #id”与引用块；论坛主题显示主题徽标。
 - **消息详情/整理**：每条消息头部「详情」按钮打开模态；也可直接访问 `/message/{id}`。可查看元数据/媒体并编辑收藏、标签、备注、提醒、文件夹。
-- **增量加载**：消息流滚动到底自动/手动“加载更多”（非虚拟滚动）。
-- **计划**：按来源聊天页面 `/chat/{id}`。
+- **来源聊天**：侧栏按来源聊天聚合（标题/条数），点击进入 `/chat/{id}`。
 
 ## 4. 媒体
 
@@ -67,7 +66,7 @@
 
 ## 7. 分享与导出
 
-- **导出**：`tgvault db export --json out.json` / `--html out.html` / `--package out.zip`；
+- **导入/导出**：`tgvault db export ...` / `tgvault db import --json|--package ...`；
   ZIP 含离线 HTML、JSON、媒体与 manifest（仅 ready 媒体；缺失计数）。
 - **贴纸/GIF**：`tgvault db export --stickers stickers.zip [--gif]`；转码工具缺失时回退原文件。
 - **分享**：消息详情或 Library 文件夹可创建 1/7/30 天或永久链接；打开 `/s/{token}` 公开只读浏览，可复制/撤销。
@@ -75,20 +74,22 @@
 
 ## 8. 设置
 
-- **设置**（`/settings`）：常规（语言、时区、主题、分页、单文件上限）与 Telegram（Bot Token、api_id/api_hash、代理 URL、连接测试）。
+- **设置**（`/settings`）：常规 / Telegram / 媒体 / 存储备份 / 关于 五个 Tab；媒体与备份配置、设置导入导出在此完成。
 - **代理**：仅 telegram-bot-api 的 Telegram 出站走代理；本地 127.0.0.1 直连；保存后热重启 bot-api。
   同一时间仅一个 Bot；更换 Bot Token / API 凭据会热重启 bot-api，历史归档保留，新消息由新 Bot 接收。
+- **连接测试**：除配置/进程状态外，会实际调用 `getMe` 检查 Telegram 连通（含经代理），结果直接显示成功/失败。
+- **Web Push**：HTTPS/localhost 下可启用浏览器通知；需授权，可发送测试通知；不支持 HTTP 远程访问。
 - **访问控制**（`/access`）：白名单/待审批、`admin_tg_id` 绑定（填 ID；绑定后给 bot 发 `/start` 确认）、入库限流（`ingest_rate_per_min`）。
 - **任务**（`/jobs`）：队列状态与失败重试。
 - **主题**：设置页可切换 跟随系统 / 深色 / 浅色（浅色为覆盖式可读适配）。
-- **计划**：媒体/存储/备份/关于等设置 Tab、导出/导入设置。
+- **已实现**：媒体/存储备份/关于等设置 Tab、设置导出/导入。
 
 ## 9. 常见操作
 
 - **Bot 命令**：绑定管理员后私聊 bot 可用 `/allow /deny /pending /rules /mode`；
   待审批首次出现时管理员会收到 `[允许][拒绝]` 内联按钮。
 - **删除某条**：计划中；当前无消息删除接口，请不要依赖。Bot 也无法删除 Telegram 原消息。
-- **导出**：`tgvault db export --json/--html/--package` 已实现；导入仍为计划。
+- **导入/导出**：`tgvault db export/import --json/--package` 已实现。
 
 ## 10. 注意
 

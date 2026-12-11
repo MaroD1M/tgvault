@@ -101,7 +101,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 
 | 编号 | 操作 | 期望结果 |
 |---|---|---|
-| S1 | `cat ./data/SETUP_TOKEN` | 能读到一次性令牌；日志仅提示生成，不打印令牌值 |
+| S1 | `cat ./data/SETUP_TOKEN` 或 `docker logs` | 文件可读；引导期日志包含 `setup_token_ready` 与令牌；完成后删除 |
 | S2 | 浏览器打开 `http://<host>:8080/setup`，输入令牌并完成向导 | 引导成功；令牌文件被删除 |
 | S3 | 访问 `/login`，用向导中设置的管理员用户名/密码登录 | 登录成功，进入聊天主界面 |
 | S4 | 错误密码登录 | 返回 401，不建立会话 |
@@ -267,6 +267,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 | E2 | `tgvault backup create` → `restore --target <tmp>` | SQLite 归档含 db/media/key/manifest；恢复后 DB 可打开、媒体存在 |
 | E3 | `tgvault media gc --orphans --dry-run` | 仅打印孤儿候选，不删除；去掉 dry-run 后只删无引用 blob |
 | E4 | `tgvault db export --stickers s.zip [--gif]` | 仅 ready 贴纸；GIF 失败回退原文件并在 manifest 计数 |
+| E5 | `db export --json` → 新数据卷 `db import --json` | 消息/标签/收藏/备注恢复；重复导入幂等 |
+| E6 | `db export --package` → `db import --package` | 媒体 blob/缩略图恢复；恶意 zip 成员被拒绝 |
 
 ### 2.17 提醒与分享
 
@@ -287,7 +289,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 | U1 | 设置页切换 system/dark/light | 界面即时切换且刷新后保持；浅色可读 |
 | U2 | 点击图片 | 灯箱打开；Esc/遮罩关闭；焦点恢复；视频仍内嵌 |
 | U3 | 直接访问 `/message/{id}` | 详情页可用；不存在/无权限合理报错/空态 |
-| U4 | 消息流滚动到底/点击加载更多 | cursor 增量加载、去重、WS 新消息合并（非虚拟滚动） |
+| U4 | 消息流滚动到底/点击加载更多 | vue-virtual-scroller 虚拟滚动 + cursor 增量、去重、WS 合并 |
+| U5 | 侧栏「来源聊天」点击 | 进入 `/chat/{id}`；标题/条数正确；无标题回退 ID |
 | C1 | 转发含自定义 emoji 的消息 | `custom_emojis` 任务下载；RichText 显示图片；失败回退原字符 |
 | C2 | 未就绪/不存在的 `/api/custom-emoji/{id}` | 404；成功后带长缓存头 |
 
@@ -302,6 +305,35 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 | P5 | 清除代理 | bot-api 直连重启；proxychains 配置不再使用 |
 
 > 该能力依赖 LD_PRELOAD，需真实 Telegram/代理实机验证；本环境仅验证解析/命令生成/缺依赖拒绝。
+
+### 2.20 设置中心 / 环境导入
+
+| 编号 | 操作 | 期望结果 |
+|---|---|---|
+| G1 | 设置页 Tab：常规/Telegram/媒体/存储备份/关于 | 可切换；表单保存成功 |
+| G2 | 媒体：并发/磁盘配额/TTL/贴纸格式 | 保存后 worker 生效（磁盘满阻止新下载） |
+| G3 | 存储备份：用量/备份列表/立即备份/间隔与保留 | 数据刷新；备份文件生成；定时任务到期执行 |
+| G4 | 设置导出/导入 | 仅非机密设置；导入 applied/skipped 合理 |
+| G5 | 全新数据卷 + 完整 `TGV_BOT_TOKEN/API_ID/API_HASH/WEB_PASSWORD` 启动 | 跳过 `/setup`，可直接登录；不完整则回退向导 |
+
+### 2.21 媒体并发 / 磁盘 / 清理
+
+| 编号 | 操作 | 期望结果 |
+|---|---|---|
+| L1 | 批量转发多个媒体 | 下载/缩略图并发受配置限制，任务不重复 |
+| L2 | `max_disk_mb` 设小值后继续转发 | 新下载被阻止标记 failed；已有文件不删除 |
+| L3 | `media/tmp` 放入过期文件 | worker 周期清理超过 `tmp_ttl_hours` 的文件 |
+| L4 | 转发无 Telegram thumbnail 的 PDF | 首页渲染为 WebP 缩略图；加密/损坏 PDF 降级不阻塞 |
+
+### 2.22 Web Push
+
+| 编号 | 操作 | 期望结果 |
+|---|---|---|
+| W1 | HTTPS 或 localhost 打开设置页，启用 Web Push | 请求权限；订阅成功；HTTP 远程显示不支持 |
+| W2 | 发送测试通知 | 浏览器收到通知；点击聚焦/打开消息 |
+| W3 | 开启新消息推送后转发消息 | 订阅端收到推送；关闭后不再推送 |
+| W4 | 拒绝权限/不支持浏览器 | 显示明确提示，不影响其它功能 |
+| W5 | 退出/关闭订阅 | 不再接收测试与新消息推送 |
 
 ---
 
@@ -358,7 +390,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 - **bot-api 版本**：默认固定 `BOT_API_REF=5df614c91dab8662cfbb24a501ec89949fdcfebb`；仍建议在 CI/实机构建中确认可用。
 - **迁移/备份**：Alembic `0001/0002` 与启动桥接已实现；SQLite `backup create/restore` 已实现，数据库固定为 SQLite。
 - **大文件上限**：Local Bot API 约 2000MB，不是无限；云 Bot API 限制更低。
-- **并发模型**：当前 worker 串行、WebSocket 为单进程内广播；多 worker/多副本行为未验证。
+- **并发模型**：worker 支持可配置下载/转码并发；WebSocket 为单进程内广播；多 worker/多副本行为未验证。
 - **安全**：HTTPS 反向代理下 Secure Cookie 依赖正确的 `X-Forwarded-Proto`/代理配置；生产环境必须使用 HTTPS。
 - **判定纪律**：本手册所有条目默认「待验证」；只有实际执行并保留日志/证据后才能标记为通过。
   **不要回填未执行的结果，也不要把本地 `scripts/verify-local.sh` 通过等同于实机通过。**

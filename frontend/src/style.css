@@ -95,15 +95,30 @@ html[data-theme="light"] .text-muted {
 html[data-theme="light"] .input {
   background-color: #f2f5f8 !important;
   border-color: #d5dee7 !important;
+  color: #0f172a !important;
+}
+
+html[data-theme="light"] .label {
+  color: #5b6b7a !important;
+}
+
+html[data-theme="light"] .lang-btn {
+  color: #5b6b7a !important;
+}
+
+html[data-theme="light"] .input:focus {
+  border-color: #0369a1 !important;
 }
 
 html[data-theme="light"] .card {
   background-color: #ffffff !important;
+  border: 1px solid #e2e8f0;
 }
 
 html[data-theme="light"] .btn-ghost {
   background-color: #eef2f6 !important;
   color: #0f172a !important;
+  border: 1px solid #d5dee7;
 }
 
 html[data-theme="light"] .text-white,
@@ -114,6 +129,42 @@ html[data-theme="light"] .text-slate-200 {
 
 html[data-theme="light"] .text-slate-300 {
   color: #334155 !important;
+}
+
+html[data-theme="light"] .text-accent {
+  color: #0369a1 !important;
+}
+
+html[data-theme="light"] .text-slate-400 {
+  color: #475569 !important;
+}
+
+html[data-theme="light"] .text-slate-500 {
+  color: #64748b !important;
+}
+
+html[data-theme="light"] .text-red-400 {
+  color: #b91c1c !important;
+}
+
+html[data-theme="light"] .text-emerald-400 {
+  color: #047857 !important;
+}
+
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-400,
+html[data-theme="light"] .text-yellow-300,
+html[data-theme="light"] .text-yellow-400 {
+  color: #92400e !important;
+}
+
+html[data-theme="light"] .input::placeholder {
+  color: #94a3b8 !important;
+}
+
+html[data-theme="light"] .router-link-active.nav-item,
+html[data-theme="light"] .lang-active {
+  background-color: #e2e8f0 !important;
 }
 
 html[data-theme="light"] .bg-accent.text-white {

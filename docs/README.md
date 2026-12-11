@@ -29,7 +29,7 @@
 
 对未实现的功能，禁止使用「支持 / 具备 / 一键」等完成态措辞；必须显式写「计划」或「非目标」。
 
-> **当前验证范围**：单元/纵切测试 170 项通过；前端可构建。Docker 镜像构建、
+> **当前验证范围**：单元/纵切测试 230 项通过；前端可构建。Docker 镜像构建、
 > 真实 Telegram Bot/Local Bot API 联调**未在本环境验证**，相关能力以代码与实测为准。
 
 ## 阅读顺序建议
@@ -43,10 +43,10 @@
 ## 已定稿决策（ADR）
 
 - 前端：**Vue 3 + TS + Vite SPA**（Tailwind；WebSocket 已实现）。shadcn-vue、TanStack Query、
-  虚拟滚动、dotLottie 为**计划**；Pinia 已接入但暂未使用 store。
+  虚拟滚动已接入（vue-virtual-scroller）；dotLottie 为**计划**；Pinia 已接入但暂未使用 store。
 - 数据库：**仅 SQLite（WAL）**；SQLite FTS5 trigram 全文索引已实现（不可用时回退 LIKE）。
 - 队列：**DB 持久化 jobs 表**（无 Redis，跨重启可靠）。
-- 配置：**入库 + 应用设置界面**，首启向导；环境变量一次性导入为**计划**。
+- 配置：**入库 + 应用设置界面**，首启向导；环境变量一次性导入已实现（不完整时回退向导）。
 - 详见 [03 技术栈](03-tech-stack.md) 与 [11 设置与访问](11-settings-and-access.md)。
 
 ## 约定

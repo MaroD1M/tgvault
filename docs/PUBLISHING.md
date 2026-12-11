@@ -4,8 +4,8 @@
 
 - [ ] 清理本地缓存/数据：`make clean-local`；确认没有 `data/`、`.env`、`*.db`、`encryption.key`、媒体、代理配置。
 - [ ] 机密扫描：`grep -rniE "bot_token|api_hash|password|BEGIN (RSA|OPENSSH)"`，确认只有示例/测试占位。
-- [ ] 版本一致：`pyproject.toml`、`src/tgvault/__init__.py`、`frontend/package.json`、`CHANGELOG.md`。
-- [ ] 全量验证：`make check`（compile + pytest + 前端构建）与 `scripts/verify-local.sh`。
+- [ ] 版本一致：`pyproject.toml`、`src/tgvault/__init__.py`、`frontend/package.json`、`CHANGELOG.md`、`web/app.py`。
+- [ ] 全量验证：`make check`（compile + pytest + 前端构建）、ruff、mypy、pip-audit 与 `scripts/verify-local.sh`。
 - [ ] Docker 实机构建与首次启动验证（本环境无 Docker 时无法替代）。
 - [ ] 确认 `BOT_API_REF`（当前默认固定 `5df614c91dab8662cfbb24a501ec89949fdcfebb`；如需升级再改）。
 
@@ -15,7 +15,7 @@
 docker buildx build \
   --platform linux/amd64 \
   --build-arg BOT_API_REF=5df614c91dab8662cfbb24a501ec89949fdcfebb \
-  -t tgvault:0.1.0 \
+  -t tgvault:0.2.0 \
   --load .
 ```
 
@@ -26,9 +26,9 @@ docker buildx build \
 导出/导入：
 
 ```bash
-docker save tgvault:0.1.0 | gzip > tgvault-0.1.0-amd64.tar.gz
+docker save tgvault:0.2.0 | gzip > tgvault-0.2.0-amd64.tar.gz
 # 群晖 SSH：
-sudo docker load -i /volume1/docker/tgvault/tgvault-0.1.0-amd64.tar.gz
+sudo docker load -i /volume1/docker/tgvault/tgvault-0.2.0-amd64.tar.gz
 ```
 
 ## 3. GitHub Actions 构建（GHCR）
@@ -43,23 +43,23 @@ sudo docker load -i /volume1/docker/tgvault/tgvault-0.1.0-amd64.tar.gz
 发布步骤：
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 GitHub Actions 构建完成后，在群晖：
 
 ```bash
-sudo docker pull ghcr.io/<owner>/<repo>:0.1.0
+sudo docker pull ghcr.io/<owner>/<repo>:0.2.0
 # 或公开包无需登录；私有包先 docker login ghcr.io
-TGV_IMAGE=ghcr.io/<owner>/<repo>:0.1.0 \
+TGV_IMAGE=ghcr.io/<owner>/<repo>:0.2.0 \
   sudo -E docker compose -f docker-compose.nas.yml up -d
 ```
 
 或使用本地导出镜像：
 
 ```bash
-TGV_IMAGE=tgvault:0.1.0 \
+TGV_IMAGE=tgvault:0.2.0 \
   sudo -E docker compose -f docker-compose.nas.yml up -d
 ```
 

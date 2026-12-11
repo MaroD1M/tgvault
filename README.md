@@ -19,23 +19,23 @@ TGVault 是一个**开源自托管**的 Telegram 归档服务：把**转发给 b
 - **整理**：消息详情模态（收藏/标签/备注/加入文件夹/提醒）+ `/library` 浏览收藏、标签、文件夹、提醒。
 - **提醒**：到期由 bot 通知管理员。
 - **只读分享**：消息/文件夹创建可过期/可撤销链接，公开 `/s/{token}` 页与公开媒体 scope 校验。
-- **新消息回执**：可选开启后由 bot 私聊通知管理员（默认关闭）。
+- **通知**：可选 bot 私聊回执 + Web Push（VAPID；需 HTTPS 或 localhost）。
 - **实时与任务**：WebSocket 实时追加新消息；DB 任务队列与任务页，失败可重试。
 - **媒体防剧透**：原消息的 spoiler 图片/视频默认模糊遮罩，点击（或键盘）显示。
 - **来源追踪**：记录原始聊天、发送者、转发来源（用户 / 隐藏用户 / 群 / 频道）与直达链接。
 - **访问白名单**：按对话/用户名放行，未知来源进入待审批；Web 审批 + bot 内联 `[允许][拒绝]`，
   支持 `/allow /deny /pending /rules /mode` 与每来源入库限流。
-- **应用内设置**：首次运行向导 + 设置界面（常规 / Telegram），凭据加密入库，改配置无需重启容器；
+- **应用内设置**：首次运行向导 + 设置中心（常规 / Telegram / 媒体 / 存储备份 / 关于），凭据加密入库，改配置无需重启容器；
   更换 Bot Token / API 凭据会热重启 bot-api（历史归档保留，新消息由新 Bot 接收）；访问控制与任务为独立页面。
 - **应用内代理（实验性）**：设置 socks/http 代理后，bot-api 的 Telegram 出站经 `proxychains4`；本地 127.0.0.1 直连。
 - **单镜像部署**：`docker compose up -d` 仅启动**一个**容器（内含 Local Bot API Server + 应用 + 前端）。
 - **数据自主 + 持久化**：仅 SQLite（WAL）+ 本地媒体目录；配置/白名单/媒体随 `/data` 持久化，
-  旧库启动时幂等补齐新增列/索引；支持 JSON/HTML/媒体 ZIP、贴纸/GIF 导出与 SQLite 备份/恢复、孤儿媒体清理。
-- **前端体验**：媒体灯箱、system/dark/light 主题、`/message/{id}` 独立详情、cursor 增量加载。
+  旧库启动时幂等补齐新增列/索引；支持 JSON/HTML/媒体 ZIP 导入导出、贴纸/GIF 导出、SQLite 备份/恢复、孤儿媒体清理。
+- **前端体验**：媒体灯箱、system/dark/light 主题、`/message/{id}` 详情、`/chat/{id}` 来源聊天、虚拟滚动 + cursor 增量加载。
 
 ## 计划特性
 
-- 真正的虚拟滚动；Web Push 通知；按来源聊天页面 `/chat/{id}`。
+- 多管理员通知；分享密码/访问统计。
 - **非目标**：AI 摘要 / OCR / 语音转写；多账号 / 多 Bot 并发。
   详见 [`docs/09-roadmap.md`](docs/09-roadmap.md)。
 
@@ -44,7 +44,7 @@ TGVault 是一个**开源自托管**的 Telegram 归档服务：把**转发给 b
 ```bash
 cp .env.example .env                                # 仅非机密运行参数，可保持默认
 docker compose up -d
-cat ./data/SETUP_TOKEN                             # 取一次性安装令牌（日志只提示生成）
+cat ./data/SETUP_TOKEN                             # 或 docker logs tgvault | grep setup_token
 # 打开 http://127.0.0.1:8080/setup ，输入令牌，在界面完成配置
 ```
 

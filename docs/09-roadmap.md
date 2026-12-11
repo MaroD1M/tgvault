@@ -20,12 +20,12 @@ M0 脚手架/设计 ─► M1 Bot 转发归档 ─► M1.5 设置中心+访问�
 - [x] 前端 Vue3+TS+Vite+Tailwind 脚手架（Setup/Login/Chat/Settings/Access/Jobs）并成功构建 dist
 - [x] 加密设置服务、Local Bot API 子进程托管、访问策略与待审批
 - [x] 中英双语 UI（`lib/i18n.ts`）+ 媒体防剧透遮罩骨架（`has_spoiler` → 模糊/点击显示）
-- [x] 单元/纵切测试（crypto/auth/policy/normalize/link/queue/pipeline/commands/migrate/csrf/config/media/search/org/export/reminder/share/alembic/notify/thumbnails/custom-emoji/pagination/proxy）170 项通过
+- [x] 单元/纵切测试（crypto/auth/policy/normalize/link/queue/pipeline/commands/migrate/csrf/config/media/search/org/export/import/reminder/share/alembic/notify/thumbnails/custom-emoji/pagination/proxy/system/env-import/push/chats/pdf）230 项通过
 - [x] 轻量旧库升级：启动时自动补缺失列/索引（SQLite，幂等）
 - [x] **Alembic 初始迁移 + 启动桥接**（空库 upgrade / 旧库 create_all+stamp / 已有版本 upgrade）
 - [x] 本地验证脚本与实机 runbook：`scripts/verify-local.sh`、`docs/verification-runbook.md`
 - [x] CI 基础：GitHub Actions（backend compile+pytest、frontend build）+ Makefile `check/verify`
-- [ ] CI lint/type 与 pip-audit、Python 依赖锁文件
+- [x] CI lint（ruff）+ mypy + pip-audit + Python 锁文件（`requirements.lock`）
 
 **验收**：`docker compose up` 后可 `/setup` 初始化并浏览 UI；`pytest` 通过。
 
@@ -37,7 +37,7 @@ M0 脚手架/设计 ─► M1 Bot 转发归档 ─► M1.5 设置中心+访问�
 - [x] 前端工程初始化（Vue 3 + Vite + Tailwind + Pinia；shadcn/Query 后续）
 - [x] `normalize.from_aiogram` + `repository.upsert_message`（含各类媒体与 spoiler）
 - [x] 媒体下载（Local `file_path` / 测试用 `local_path`）、内容寻址去重、缩略图、TGS→WebP
-- [x] 聊天式 UI：媒体/来源徽标/防剧透/WS/增量加载、媒体灯箱、主题切换、独立详情 `/message/{id}`（虚拟滚动待补）
+- [x] 聊天式 UI：媒体/来源徽标/防剧透/WS/增量加载/虚拟滚动、灯箱、主题、独立详情 `/message/{id}`、来源聊天 `/chat/{id}`、侧栏来源聊天入口
 - [x] SQLite 初始化、健康检查、任务页（列表/统计/失败重试）
 - [x] DB 队列（领取/租约回收/退避/`dedup_key`）与 worker
 - [x] `media_group` 相册合并（0.8s 聚合 → 一条多媒体；caption/entities 取首条；编辑按 group 回退）
@@ -59,7 +59,9 @@ M0 脚手架/设计 ─► M1 Bot 转发归档 ─► M1.5 设置中心+访问�
 范围：R21, R22, R23, R24, R25, R28, NFR11/13。
 
 - [x] `/setup` 首启向导 + 一次性令牌；无需填写机密环境变量即可初始化
-- [x] `settings/secrets` 入库（Fernet 加密）+ 设置页面（常规 / Telegram）
+- [x] 环境变量一次性导入（完整凭据时跳过向导；不完整回退 /setup）
+- [x] 设置中心 Tabs：常规 / Telegram / 媒体 / 存储备份 / 关于
+- [x] `settings/secrets` 入库（Fernet 加密）+ 设置中心五 Tab（常规/Telegram/媒体/存储备份/关于）
 - [x] Local Bot API **热重启**（改凭据不重启容器）；同一时间仅一个 Bot，可在设置中更换 Bot Token / API 凭据（历史归档保留）
 - [x] 访问模式（personal/allowlist/open）+ `access_rules`
 - [x] 未知来源 `pending_requests` + 站内审批 + **bot 内联审批按钮**
@@ -90,23 +92,26 @@ M0 脚手架/设计 ─► M1 Bot 转发归档 ─► M1.5 设置中心+访问�
 - [x] 标签 / 文件夹 / 收藏 / 备注 **后端 API**（`org_repo` + `/api/tags|folders|favorites|messages/{id}/*`）
 - [x] 标签 / 文件夹 / 收藏 / 备注 **前端 UI**：消息详情模态 + `/library` 四 Tab；文件夹重命名/移动
 - [x] 导出 JSON / HTML / **媒体打包**：`db export --package out.zip`（离线 HTML + 媒体 + manifest；缺失媒体计数）
+- [x] **`db import`**：`--json` / `--package`（去重、媒体 blob/缩略图、事务/逐条容错）
 - [x] 备份/恢复：SQLite `VACUUM INTO` + `.tar.gz`、安全解包、`media gc --orphans`
 - [x] 缩略图：优先 Bot API `thumbnail.file_id`，失败回退 ffmpeg/Pillow（Alembic `0002`）
+- [x] 媒体并发（下载/转码）、磁盘配额、临时文件清理；PDF 首页缩略图（pypdfium2）
+- [x] 存储用量/关于 API、立即/定时备份、设置导出/导入
 
 **验收**：中英文搜索准确；导出可在无服务时离线打开；备份可恢复 DB/媒体/密钥（SQLite）。
 
-## M4 · 进阶（提醒/分享/回执已完成）
+## M4 · 进阶（提醒/分享/回执/Web Push 已完成）
 
 范围：R14, R17, R19, R20。
 
 - [x] 提醒：`reminders` 表 + 30s 调度（bot 通知管理员）+ 详情/Library UI
 - [x] 只读分享：令牌创建/撤销/过期、公开消息/文件夹读取、公开媒体 scope 校验、前端 `/s/{token}` 页
 - [x] 新消息 **bot 回执**：`notify_admin_on_ingest`（默认关闭，访问控制页开关）
-- [ ] Web Push 通知
+- [x] **Web Push**：VAPID、订阅、测试通知、新消息推送（HTTPS/localhost；浏览器权限）
 - [x] 媒体转 GIF / 贴纸包批量导出（`db export --stickers [--gif]`；工具缺失回退原文件）
 - **非目标**：AI 摘要 / OCR / 语音转写（不实现、不调用外部识别/LLM 服务）；多账号 / 多 Bot 并发（单 Bot 可在设置中更换凭据）
 
-**验收**：提醒可按时通知；分享链接不可写、过期/撤销后 404、媒体不越权；贴纸/GIF 导出可用；Web Push 仍待完成。
+**验收**：提醒/Web Push 可通知；分享链接不可写、过期/撤销后 404、媒体不越权；贴纸/GIF 导出可用。
 
 ## 优先级与放弃项
 

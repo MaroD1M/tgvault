@@ -6,7 +6,7 @@
 ## 1. 配置来源与优先级
 
 ```
-首次:   环境变量(可选) ──一次性导入──► 数据库   ← 计划，未实现
+首次:   环境变量(完整凭据) ──一次性导入──► 数据库
 运行:   数据库为准（设置界面读写，热生效）
 调试:   TGV_FORCE_ENV=1 时环境变量强制覆盖（默认关闭，计划）
 ```
@@ -37,33 +37,34 @@
 
 未列出的键会被忽略；示例见 `config/config.example.yaml`（不含 `${ENV}` 插值，机密请用设置界面或 `TGV_*`）。
 
-## 3. 自动化导入（计划，未实现）
+## 3. 自动化导入（已实现）
 
-> 当前版本**不支持**通过环境变量一次性导入凭据并跳过向导；首次部署请统一走 `/setup`。
-> 以下为计划中的契约。
-
-CI/脚本部署时，计划支持用环境变量在首次启动时**一次性导入**（导入后以数据库为准）：
+CI/脚本部署时，可在首次启动时用环境变量一次性导入（导入后以数据库为准）。
+**必须同时提供**以下 4 项，否则自动回退 `/setup` 向导：
 
 ```ini
 TGV_BOT_TOKEN=...
 TGV_API_ID=...
 TGV_API_HASH=...
-TGV_WEB_USERNAME=admin
 TGV_WEB_PASSWORD=...
-TGV_SECRET_KEY=...
+# 可选：TGV_WEB_USERNAME=admin、TGV_ACCESS_MODE、TGV_LANGUAGE、TGV_ADMIN_TG_ID
 ```
 
-- 提供后应用会导入到 `secrets/settings` 并跳过向导（仍建议首次登录后修改密码）。
-- 若不提供，则完全走 `/setup` 向导。
+- 已引导后不会再次导入/覆盖。
+- 导入后删除 `SETUP_TOKEN`；仍建议首次登录后修改密码。
+- `TGV_FORCE_ENV=1` 强制覆盖仍为计划项。
 
 ## 4. 应用设置界面（与当前 UI 对齐）
 
-当前设置界面 `/settings` 仅包含：
+当前设置界面 `/settings` 包含：
 
 | Tab | 内容 |
 |---|---|
-| 常规 | 语言（中文/English）、时区、主题（system/dark/light）、分页、单文件上限 |
-| Telegram | Bot Token、api_id/api_hash（Local Bot API）、代理 URL、连接测试（保存后热重启 bot-api；单 Bot，可更换凭据，历史保留） |
+| 常规 | 语言（中文/English）、时区（预设选择）、主题（system/dark/light）、分页、单文件上限（0=不额外限制，仍受 2000MB 限制） |
+| Telegram | Bot Token、api_id/api_hash（Local Bot API）、代理 URL、连接测试、Web Push（HTTPS/localhost） |
+| 媒体 | 单文件上限、缩略图尺寸、贴纸格式、下载/转码并发、磁盘配额、临时文件 TTL |
+| 存储备份 | 用量、立即/定时备份、保留数、设置导出/导入 |
+| 关于 | 版本、许可证、Python/SQLite、DB 路径 |
 
 访问控制与任务**不是**设置页内的 Tab，而是独立页面：
 
@@ -72,7 +73,7 @@ TGV_SECRET_KEY=...
 | `/access` | 访问模式、白名单规则、待审批、审计日志、管理员 Telegram ID（`admin_tg_id`）、入库限流（`ingest_rate_per_min`） |
 | `/jobs` | 队列状态、失败重试 |
 
-**计划**：媒体 / 存储备份 / 关于等设置 Tab，备份/恢复操作，导出/导入设置。
+> 设置导出/导入仅包含非机密 settings；代理与 bot 凭据不回显、不导出。
 
 > 本产品**仅 Bot 身份（单 Bot）**：没有个人号/MTProto 登录；`api_id/api_hash` 只用于自建 Local Bot API。
 > 同一时间仅运行一个 Bot；可在设置中更换 Bot Token / API 凭据（热重启 bot-api，历史归档保留，新消息由新 Bot 接收）。

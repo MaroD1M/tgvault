@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "tgvault"
-version = "0.1.0"
+version = "0.2.0"
 description = "Telegram local chat-style archive (single-image self-hosted)"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
   "aiogram>=3.13",
   "fastapi>=0.115",
@@ -21,8 +22,11 @@ dependencies = [
   "httpx>=0.27",
   "pillow>=10.4",
   "pillow-heif>=0.18",
+  "pypdfium2>=4.30",
   "rlottie-python>=1.3",
   "cryptography>=43",
+  "pywebpush>=2.0",
+  "py-vapid>=1.9",
   "structlog>=24",
 ]
 
@@ -38,6 +42,9 @@ where = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.mypy]
 python_version = "3.12"

@@ -20,7 +20,7 @@ docker compose ps            # 应只有一个容器 tgvault
 
 ```bash
 cat ./data/SETUP_TOKEN
-# 注：日志只提示令牌已生成，不打印令牌值
+# 注：引导期启动日志会输出令牌；也可直接读取文件
 ```
 
 ## 3. 首次引导（/setup）
@@ -52,11 +52,11 @@ cat ./data/SETUP_TOKEN
 
 | 现象 | 处理 |
 |---|---|
-| 找不到 SETUP_TOKEN | 查看 `./data/SETUP_TOKEN`；日志仅提示生成 |
+| 找不到 SETUP_TOKEN | 查看 `./data/SETUP_TOKEN` 或 `docker logs tgvault \| grep setup_token` |
 | 8081 端口冲突 | 仅内部使用；在设置或 `config.yaml` 调整 `bot_api.port` |
 | bot 收不到消息 | 私聊先 `/start`；群里注意隐私模式/给 bot 发消息权限 |
 | 改凭据后不生效 | 保存时应用应热重启 bot-api；必要时 `docker compose restart tgvault` |
 | 贴纸不动 | 首次访问触发转码，稍后刷新 |
 
 > 生产环境请加 HTTPS 反向代理，仅暴露 8080，参见 `operations.md`。
-> 若要用自动化方式部署，通过环境变量一次性导入凭据目前是**计划功能**（尚未实现），请先使用 `/setup` 向导。
+> 若要通过环境变量一次性导入凭据并跳过向导：同时提供 `TGV_BOT_TOKEN`、`TGV_API_ID`、`TGV_API_HASH`、`TGV_WEB_PASSWORD`；不完整则自动回退 `/setup`。

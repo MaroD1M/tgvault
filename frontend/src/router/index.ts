@@ -28,6 +28,7 @@ const router = createRouter({
       component: AppLayout,
       children: [
         { path: "", component: ChatView },
+        { path: "chat/:id", name: "chat", component: ChatView },
         { path: "message/:id", name: "message-detail", component: MessageDetailView },
         { path: "search", component: SearchView },
         { path: "library", component: LibraryView },

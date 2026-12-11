@@ -42,7 +42,7 @@ def _cmd_db(args: argparse.Namespace) -> int:
             and not html_path
             and not package_path
             and not stickers_path
-            and getattr(args, "path", "")
+            and bool(getattr(args, "path", ""))
         ):
             json_path = args.path
         if not json_path and not html_path and not package_path and not stickers_path:
@@ -72,8 +72,37 @@ def _cmd_db(args: argparse.Namespace) -> int:
         return 0
 
     if args.action == "import":
-        print("db import: 计划中，尚未实现（占位，不会修改数据库）")
-        return 1
+        from tgvault.export.importer import ImportError, import_json, import_package
+
+        json_path = getattr(args, "json_path", "") or ""
+        package_path = getattr(args, "package_path", "") or ""
+        if json_path and package_path:
+            print("db import 失败: --json 与 --package 只能指定一个", file=sys.stderr)
+            return 2
+        if not json_path and not package_path:
+            print("db import: 尚未指定导入计划，请使用 --json PATH 或 --package PATH")
+            return 2
+        try:
+            if json_path:
+                stats = import_json(Path(json_path))
+                label = "json"
+            else:
+                stats = import_package(Path(package_path))
+                label = "package"
+        except ImportError as exc:
+            print(f"db import 失败: {exc}", file=sys.stderr)
+            return 2
+        print(
+            f"imported {label}: "
+            f"messages_imported={stats['messages_imported']} "
+            f"messages_skipped={stats['messages_skipped']} "
+            f"media_imported={stats['media_imported']} "
+            f"media_skipped={stats['media_skipped']} "
+            f"errors={len(stats['errors'])}"
+        )
+        for error in stats["errors"]:
+            print(f"  error: {error}", file=sys.stderr)
+        return 1 if stats["errors"] else 0
     return 1
 
 
@@ -94,9 +123,11 @@ def _cmd_backup(args: argparse.Namespace) -> int:
         if not args.path:
             print("用法: tgvault backup restore PATH [--target DIR] [--force]", file=sys.stderr)
             return 2
-        target = Path(args.target) if getattr(args, "target", "") else None
+        restore_target: Path | None = (
+            Path(args.target) if getattr(args, "target", "") else None
+        )
         try:
-            out = restore_backup(Path(args.path), target=target, force=args.force)
+            out = restore_backup(Path(args.path), target=restore_target, force=args.force)
         except BackupError as exc:
             print(f"backup restore 失败: {exc}", file=sys.stderr)
             return 2
@@ -178,9 +209,19 @@ def build_parser() -> argparse.ArgumentParser:
     db = sub.add_parser("db", help="数据库")
     db.add_argument("action", choices=["upgrade", "export", "import"])
     db.add_argument("path", nargs="?", default="")
-    db.add_argument("--json", dest="json_path", default="", help="导出 JSON 到指定路径")
+    db.add_argument(
+        "--json",
+        dest="json_path",
+        default="",
+        help="导出 JSON 到指定路径 / 从指定 JSON 导入",
+    )
     db.add_argument("--html", dest="html_path", default="", help="导出 HTML 到指定路径")
-    db.add_argument("--package", dest="package_path", default="", help="打包导出 ZIP 到指定路径")
+    db.add_argument(
+        "--package",
+        dest="package_path",
+        default="",
+        help="打包导出 ZIP 到指定路径 / 从指定 ZIP 导入",
+    )
     db.add_argument(
         "--stickers", dest="stickers_path", default="", help="批量导出贴纸 ZIP 到指定路径"
     )

@@ -273,6 +273,20 @@ class AppState(Base):
     value: Mapped[str | None] = mapped_column(Text)
 
 
+class PushSubscription(Base):
+    """浏览器 Web Push 订阅；单 Bot 部署下全局共享。"""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    endpoint: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    p256dh: Mapped[str] = mapped_column(Text, nullable=False)
+    auth: Mapped[str] = mapped_column(Text, nullable=False)
+    user_agent: Mapped[str | None] = mapped_column(String(512))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AccessRule(Base):
     __tablename__ = "access_rules"
 

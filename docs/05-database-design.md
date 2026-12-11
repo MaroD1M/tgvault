@@ -48,6 +48,7 @@ CREATE TABLE accounts (
     UNIQUE (kind, telegram_id)
 );
 
+-- chats 由入库时 upsert（标题/用户名/类型）；列表按 messages 聚合，旧数据标题缺失回退 ID。
 CREATE TABLE chats (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id      INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -187,6 +188,16 @@ CREATE TABLE custom_emojis (
     created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX ix_custom_emojis_status ON custom_emojis(status);
+
+CREATE TABLE push_subscriptions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    endpoint        TEXT NOT NULL UNIQUE,
+    p256dh          TEXT NOT NULL,
+    auth            TEXT NOT NULL,
+    user_agent      TEXT,
+    created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    last_success_at TEXT
+);
 
 CREATE TABLE reminders (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -358,7 +369,7 @@ class SearchBackend(Protocol):
 ## 6. 迁移与初始化
 
 - 已提供 Alembic `0001_initial`（全部 ORM 表/索引；不含 FTS5，FTS 由 `db/search.ensure_index` 建）与
-  `0002_media_thumb`（`media.telegram_thumb_file_id`）、`0003_custom_emojis`（自定义表情缓存）。
+  `0002_media_thumb`、`0003_custom_emojis`、`0004_push_subscriptions`（Web Push 订阅）。
 - `tgvault db upgrade` 启动桥接（幂等）：
   - 空库 → `alembic upgrade head`；
   - 旧库（有表、无 `alembic_version`）→ `create_all + 补列/索引` → `alembic stamp head`；

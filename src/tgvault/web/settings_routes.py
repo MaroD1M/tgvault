@@ -8,16 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from tgvault.settings.botapi_manager import get_manager
 from tgvault.settings.proxy import ProxyError, parse_proxy_url, proxychains_binary
-from tgvault.settings.service import coerce_bool, get_settings_service
+from tgvault.settings.service import PLAIN_KEYS as PLAIN_KEYS
+from tgvault.settings.service import get_settings_service
 from tgvault.web.auth import require_user
 
 router = APIRouter(prefix="/api/settings", dependencies=[Depends(require_user)])
-
-PLAIN_KEYS = {
-    "language", "timezone", "theme", "page_size",
-    "max_file_size_mb", "access_mode", "admin_tg_id", "ingest_rate_per_min",
-    "notify_admin_on_ingest",
-}
 
 
 @router.get("")
@@ -28,47 +23,26 @@ def read_settings() -> dict:
 @router.put("")
 def update_settings(body: dict) -> dict:
     svc = get_settings_service()
-    for key, value in body.items():
-        if key not in PLAIN_KEYS:
-            continue
-        if key == "language":
-            value = str(value) if str(value) in ("zh", "en") else "zh"
-        if key == "admin_tg_id":
-            if str(value).strip() == "":
-                svc.set_plain("admin_tg_id", "")
-                continue
-            try:
-                int(value)
-            except (TypeError, ValueError):
-                continue
-        if key == "notify_admin_on_ingest":
-            parsed = coerce_bool(value)
-            if parsed is None:
-                continue
-            value = "1" if parsed else "0"
-        if key == "ingest_rate_per_min":
-            try:
-                parsed = int(value)
-            except (TypeError, ValueError):
-                continue
-            if parsed < 1:
-                continue
-            value = parsed
-        svc.set_plain(key, str(value))
+    svc.import_plain(body)
     return svc.masked_settings()
 
 
-async def _restart_after_change() -> None:
+async def _restart_after_change(*, verify: bool = False) -> bool:
     # 凭据/代理变更 -> 重建 Bot 会话 + 热重启 Local Bot API 子进程
     from tgvault.ingest import bot_ingest
     from tgvault.runtime import start_background
 
     await bot_ingest.stop()
     try:
-        await get_manager().restart()
+        ok = await get_manager().restart()
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=f"bot-api 重启失败: {exc}") from exc
     await start_background()
+    if not verify:
+        return ok
+    # 给子进程一点启动/失败时间，避免代理配置错误时静默“已保存”
+    await asyncio.sleep(1.0)
+    return ok and get_manager().is_running()
 
 
 @router.put("/secrets")
@@ -95,7 +69,11 @@ async def update_proxy(body: dict) -> dict:
     if proxychains_binary() is None:
         raise HTTPException(status_code=400, detail="镜像未安装 proxychains4，无法启用代理")
     svc.set_secret("proxy_url", url)
-    await _restart_after_change()
+    if not await _restart_after_change(verify=True):
+        raise HTTPException(
+            status_code=502,
+            detail="代理已保存，但 bot-api 启动失败或已退出；请检查代理可达性与容器日志",
+        )
     return svc.masked_settings()
 
 
@@ -103,7 +81,11 @@ async def update_proxy(body: dict) -> dict:
 async def clear_proxy() -> dict:
     svc = get_settings_service()
     svc.delete_secret("proxy_url")
-    await _restart_after_change()
+    if not await _restart_after_change(verify=True):
+        raise HTTPException(
+            status_code=502,
+            detail="代理已清除，但 bot-api 未成功启动；请检查容器日志",
+        )
     return svc.masked_settings()
 
 
@@ -114,12 +96,37 @@ async def test_connection() -> dict:
     has_bot = bool(creds["bot_token"])
     has_api = bool(creds["api_id"] and creds["api_hash"])
     manager = get_manager()
-    await asyncio.to_thread(lambda: None)
+    running = manager.is_running()
+
+    telegram_ok = False
+    telegram_error: str | None = None
+    bot_username: str | None = None
+    if not running:
+        telegram_error = "bot-api 未运行"
+    elif not (has_bot and has_api):
+        telegram_error = "Bot Token 或 API 凭据未配置"
+    else:
+        try:
+            from tgvault.ingest.bot_ingest import get_bot
+
+            bot = await get_bot()
+            if bot is None:
+                telegram_error = "Bot 未就绪"
+            else:
+                me = await asyncio.wait_for(bot.get_me(), timeout=10)
+                telegram_ok = True
+                bot_username = getattr(me, "username", None)
+        except Exception as exc:  # noqa: BLE001
+            telegram_error = str(exc)[:300]
+
     return {
         "bot_token": has_bot,
         "api_credentials": has_api,
-        "bot_api_running": manager.is_running(),
+        "bot_api_running": running,
         "binary_present": manager.binary is not None,
         "proxy_configured": bool(svc.get_secret("proxy_url")),
         "proxychains_present": proxychains_binary() is not None,
+        "telegram_ok": telegram_ok,
+        "telegram_error": telegram_error,
+        "bot_username": bot_username,
     }

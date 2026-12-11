@@ -72,6 +72,11 @@ def from_aiogram(msg: Any, *, account_id: int, source: str = "forward") -> Messa
     chat = getattr(msg, "chat", None)
     chat_id = getattr(chat, "id", 0)
     username = getattr(chat, "username", None)
+    chat_title = (
+        getattr(chat, "title", None)
+        or getattr(chat, "full_name", None)
+        or getattr(chat, "first_name", None)
+    )
     message_id = getattr(msg, "message_id", None)
     date = getattr(msg, "date", None) or datetime.now(timezone.utc)
     reply = getattr(msg, "reply_to_message", None)
@@ -103,6 +108,9 @@ def from_aiogram(msg: Any, *, account_id: int, source: str = "forward") -> Messa
         edit_date=getattr(msg, "edit_date", None),
         media=_aiogram_media(msg),
         raw=None,
+        chat_type=getattr(chat, "type", None),
+        chat_title=chat_title,
+        chat_username=username,
     )
 
 

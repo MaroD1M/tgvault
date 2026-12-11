@@ -41,11 +41,27 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/settings` | 读取设置（机密掩码） |
-| PUT | `/api/settings` | 更新明文设置（`language`、`timezone`、`theme`、`page_size`、`max_file_size_mb`、`access_mode`、`admin_tg_id`、`ingest_rate_per_min`、`notify_admin_on_ingest`） |
+| PUT | `/api/settings` | 更新明文设置（常规/媒体/备份等白名单键） |
 | PUT | `/api/settings/secrets` | 更新机密（加密入库，触发 bot-api 热重启） |
 | PUT | `/api/settings/proxy` | 设置代理 `{"url":"socks5://..."}`（加密、热重启；需 proxychains4） |
 | DELETE | `/api/settings/proxy` | 清除代理并热重启 |
-| POST | `/api/settings/test` | 连接测试（bot/api、bot-api 运行、proxy/proxychains 状态） |
+| POST | `/api/settings/test` | 连接测试（bot/api、bot-api、proxy/proxychains；实际 `getMe` 验证 Telegram） |
+| GET | `/api/settings/export` | 导出非机密设置 |
+| POST | `/api/settings/import` | 导入非机密设置 |
+
+### 3.1 存储 / 备份 / 关于
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/storage` | 数据/媒体/备份占用、磁盘剩余、配额 |
+| GET | `/api/about` | 版本、许可证、Python/SQLite、DB 路径 |
+| GET | `/api/backups` | 备份归档列表 |
+| POST | `/api/backup` | 立即创建备份（CSRF） |
+
+### 3.2 访问控制
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
 | GET | `/api/access/mode` / `PUT` | 访问模式 `personal/allowlist/open` |
 | GET | `/api/access/rules` | 规则列表 |
 | POST | `/api/access/rules` | 新增规则 `{"kind","tg_id","action","scope","username","title"}` |
@@ -55,11 +71,23 @@
 | POST | `/api/access/pending/{id}/deny` | 拒绝 |
 | GET | `/api/access/audit?limit=` | 审计日志（默认 200） |
 
+### 3.3 Web Push
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/push/config` | VAPID 公钥与开关状态 |
+| POST | `/api/push/subscribe` | 订阅 `{endpoint,keys:{p256dh,auth},user_agent?}` |
+| POST | `/api/push/unsubscribe` | 退订 `{endpoint}` |
+| POST | `/api/push/test` | 向全部订阅发送测试通知 |
+
+> 需 HTTPS 或 localhost；浏览器权限；VAPID 私钥加密存储。
+
 ## 4. 消息（列表）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/messages?limit=&cursor=&chat_id=&type=` | 消息列表（按 id 倒序；返回 `items` 与 `next_cursor`） |
+| GET | `/api/chats?limit=` | 来源聊天聚合（`tg_chat_id/title/message_count/last_date`） |
 
 - 列表仅支持 `limit`、`chat_id`、`type`（`content_type`）三个查询参数；返回 `{"items": [...]}`。
 - 单条详情、收藏、标签、备注、文件夹与搜索见 4.1；删除消息仍为计划。

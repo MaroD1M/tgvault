@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-from typing import Any
 
 from tgvault.config import get_settings
 from tgvault.logging import get_logger

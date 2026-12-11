@@ -114,7 +114,7 @@ def test_note_upsert_and_clear(client: TestClient):
     assert client.put(f"/api/messages/{message_id}/note", json={"body": ""}).json()["note"] is None
     assert client.get(f"/api/messages/{message_id}").json()["note"] is None
 
-    assert client.put(f"/api/messages/9999/note", json={"body": "x"}).status_code == 404
+    assert client.put("/api/messages/9999/note", json={"body": "x"}).status_code == 404
     assert client.put(f"/api/messages/{message_id}/note", json={}).status_code == 400
     assert client.put(f"/api/messages/{message_id}/note", json={"body": 1}).status_code == 400
 
@@ -328,7 +328,7 @@ def test_folder_move_rejects_self_and_descendant_cycles(client: TestClient):
 def test_folder_patch_validation_errors(client: TestClient):
     folder = client.post("/api/folders", json={"name": "校验"}).json()
 
-    assert client.patch(f"/api/folders/9999", json={"name": "x"}).status_code == 404
+    assert client.patch("/api/folders/9999", json={"name": "x"}).status_code == 404
     assert client.patch(
         f"/api/folders/{folder['id']}", json={"name": "   "}
     ).status_code == 400

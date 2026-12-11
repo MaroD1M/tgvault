@@ -60,7 +60,7 @@ def reap_stale() -> int:
             .where(Job.status == "running", Job.locked_until < now)
             .values(status="pending", locked_by=None, locked_until=None)
         )
-        return result.rowcount or 0
+        return getattr(result, "rowcount", 0) or 0
 
 
 def claim(limit: int = 5) -> list[Job]:

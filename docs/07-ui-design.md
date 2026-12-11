@@ -24,9 +24,9 @@
 ```
 
 > 技术形态（现状）：**Vue 3 + TypeScript + Vite SPA**，Tailwind + Pinia（已接入，暂无 store）+ WebSocket 实时更新。
-> **计划**：shadcn-vue、TanStack Query、虚拟列表、dotLottie。构建产物随镜像发布，由 FastAPI 静态托管（运行时无 Node）。
+> **已实现**：虚拟列表（`vue-virtual-scroller`）、来源聊天侧栏。**计划**：shadcn-vue、TanStack Query、dotLottie。构建产物随镜像发布，由 FastAPI 静态托管（运行时无 Node）。
 >
-> 当前侧边栏为消息、搜索、整理（`/library`）、访问控制、任务、设置与语言切换。
+> 当前侧边栏为消息、搜索、整理（`/library`）、访问控制、任务、来源聊天、设置与语言切换。
 
 ## 3. 页面清单
 
@@ -38,20 +38,14 @@
 | `/jobs` | 任务状态 | 下载/转码队列与失败重试 |
 | `/setup` | 首启引导 | 一次性令牌保护；管理员、Bot 凭据、访问模式 |
 | `/login` | 登录 | 用户名 + 密码 |
-| `/settings` | 设置 | 常规 + Telegram 两个区块 |
+| `/settings` | 设置中心 | 常规 / Telegram / 媒体 / 存储备份 / 关于 五个 Tab |
 | `/access` | 访问控制 | 访问模式、白名单规则、待审批、审计日志、`admin_tg_id`、限流 |
 | `/search` | 搜索 | 防抖 + 类型过滤 + 加载更多；关键词高亮 |
+| `/chat/{id}` | 来源聊天 | 按 chat_id 过滤；虚拟滚动 + cursor 加载更多 |
 | `/library` | 整理 | Tabs：收藏 / 标签 / 文件夹 / 提醒 / 分享管理；文件夹重命名/移动/删除 |
 | `/s/{token}` | 分享视图 | 公开只读；展示分享消息/文件夹与公开媒体；无效/过期空态 |
 | `/message/{id}` | 独立消息详情 | 直接打开可用；Chat/Search/Library 仍用模态 |
 | 模态 | 消息详情/整理 | 任意消息打开：元数据、媒体、收藏、标签、备注、提醒、加入文件夹、分享 |
-
-### 3.2 计划路由（未实现）
-
-| 路由 | 页面 | 说明 |
-|---|---|---|
-| `/chat/{chat_id}` | 单个来源聊天 | 按来源聊天过滤 |
-| `/settings/access` | 访问控制（旧路径） | 现为独立 `/access` |
 
 ## 4. 数据模型 → 视图映射
 
@@ -91,7 +85,7 @@ class MessageView:
 |---|---|
 | 组件/样式 | Vue 3 SFC + Tailwind（shadcn-vue/Reka UI 为**计划**） |
 | 状态/缓存 | Pinia 已接入（暂无 store）；TanStack Query 为**计划** |
-| 消息加载 | 已实现 cursor 增量加载；真正虚拟滚动（vue-virtual-scroller / TanStack Virtual）仍为**计划** |
+| 消息加载 | 已实现 cursor 增量加载 + `vue-virtual-scroller` 虚拟滚动 |
 | 实时追加 | WebSocket（`/ws`）→ 增量插入（已实现） |
 | 搜索 | 已实现：300ms 防抖、类型过滤、加载更多、关键词高亮（实体格式不保留） |
 | 标签/收藏/备注 | 已实现：详情模态内编辑，保存后刷新来源列表；乐观更新/回滚为计划 |
@@ -111,8 +105,7 @@ class MessageView:
 
 - **首次引导 `/setup`**：分步表单（管理员 → Bot Token 与 Local Bot API 凭据 → 访问模式），提交时需一次性令牌；
   完成后自动进入应用。
-- **设置中心 `/settings`**：当前仅「常规 / Telegram」两个区块；
-  「媒体 / 存储备份 / 关于」等 Tab 为**计划**。凭据字段掩码显示；提供「连接测试」。
+- **设置中心 `/settings`**：常规 / Telegram / 媒体 / 存储备份 / 关于 五个 Tab；凭据掩码显示并提供「连接测试」。
 - **访问控制 `/access`**（独立页面，非设置 Tab）：
   - 顶部切换访问模式（personal / allowlist / open）。
   - 「待审批」卡片列表：显示来源类型/名称/ID/最近时间/样本，按钮「允许 / 拒绝」。
@@ -164,7 +157,7 @@ class MessageView:
 
 ## 9. 性能
 
-- 列表按 `limit` 拉取（消息默认 50），当前一次加载最新消息；分页/无限滚动为**计划**。
+- 消息流使用 `vue-virtual-scroller` + cursor 增量加载（默认 50 条/页）；来源聊天侧栏按 `tg_chat_id` 聚合。
 - 媒体懒加载 + 缩略图优先。
 - 搜索已实现（FTS/LIKE + `/search`）；类型过滤、加载更多、关键词高亮已完成；实体格式高亮为计划。
 - 贴纸转码结果缓存，重复访问直接命中。

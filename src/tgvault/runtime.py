@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from tgvault.logging import get_logger
@@ -11,6 +14,7 @@ log = get_logger(__name__)
 
 _worker_task: asyncio.Task | None = None
 _reminder_task: asyncio.Task | None = None
+_backup_task: asyncio.Task | None = None
 
 Sender = Callable[[int, str], Awaitable[Any]]
 
@@ -90,8 +94,99 @@ async def run_reminders(interval: float = 30.0, sender: Sender | None = None) ->
         await asyncio.sleep(interval)
 
 
+def _as_datetime(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        result = value
+    elif isinstance(value, str):
+        try:
+            result = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    if result.tzinfo is None:
+        result = result.replace(tzinfo=timezone.utc)
+    return result
+
+
+def _prune_backups(directory: Path, keep: int) -> list[str]:
+    if keep < 1 or not directory.is_dir():
+        return []
+
+    def _mtime(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    files = sorted(directory.glob("*.tar.gz"), key=_mtime, reverse=True)
+    removed: list[str] = []
+    for path in files[keep:]:
+        try:
+            path.unlink()
+            removed.append(path.name)
+        except OSError as exc:  # noqa: BLE001 - 清理失败不阻断后续备份
+            log.warning("backup_prune_failed", path=str(path), error=str(exc))
+    return removed
+
+
+async def backup_tick(
+    *,
+    now: Callable[[], Any] | None = None,
+    create: Callable[[], Any] | None = None,
+) -> Any | None:
+    """检查备份间隔，到期则创建备份并按保留数清理旧归档。失败仅记录日志。"""
+    from tgvault.config import get_settings
+    from tgvault.settings.service import get_settings_service
+
+    service = get_settings_service()
+    interval_hours = service.get_int("backup_interval_hours", 0, minimum=0)
+    if interval_hours <= 0:
+        return None
+
+    current = _as_datetime(now() if now is not None else datetime.now(timezone.utc))
+    if current is None:
+        return None
+    last = _as_datetime(service.get_state("last_backup_at"))
+    if last is not None and current < last + timedelta(hours=interval_hours):
+        return None
+
+    try:
+        if create is None:
+            from tgvault.export.backup import create_backup
+
+            result = await asyncio.to_thread(create_backup)
+        else:
+            result = create()
+            if inspect.isawaitable(result):
+                result = await result
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 定时任务不能因单次失败退出
+        log.warning("backup_failed", error=str(exc))
+        return None
+
+    service.set_state("last_backup_at", current.astimezone(timezone.utc).isoformat())
+    keep = service.get_int("backup_keep", 7, minimum=1)
+    removed = await asyncio.to_thread(_prune_backups, get_settings().data_dir / "backups", keep)
+    log.info("backup_completed", path=str(result), keep=keep, pruned=removed)
+    return result
+
+
+async def run_backups(interval: float = 60.0) -> None:
+    log.info("backup_loop_started")
+    while True:
+        try:
+            await backup_tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("backup_loop_error", error=str(exc))
+        await asyncio.sleep(interval)
+
+
 async def start_background() -> None:
-    global _worker_task, _reminder_task
+    global _worker_task, _reminder_task, _backup_task
     if _worker_task is None or _worker_task.done():
         from tgvault.sync.worker import run_worker
 
@@ -100,6 +195,9 @@ async def start_background() -> None:
     if _reminder_task is None or _reminder_task.done():
         _reminder_task = asyncio.create_task(run_reminders())
         log.info("reminder_scheduled")
+    if _backup_task is None or _backup_task.done():
+        _backup_task = asyncio.create_task(run_backups())
+        log.info("backup_scheduled")
     from tgvault.ingest import bot_ingest
 
     await bot_ingest.ensure_running()
@@ -115,12 +213,14 @@ async def _cancel(task: asyncio.Task | None) -> None:
 
 
 async def stop_background() -> None:
-    global _worker_task, _reminder_task
+    global _worker_task, _reminder_task, _backup_task
     from tgvault.ingest import bot_ingest
 
     await bot_ingest.stop()
-    worker, reminder = _worker_task, _reminder_task
+    worker, reminder, backup = _worker_task, _reminder_task, _backup_task
     _worker_task = None
     _reminder_task = None
+    _backup_task = None
+    await _cancel(backup)
     await _cancel(reminder)
     await _cancel(worker)

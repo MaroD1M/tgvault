@@ -1,69 +1,64 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { api } from "../lib/api";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { api, type PublicMessage } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import SpoilerMedia from "../components/SpoilerMedia.vue";
-import RichText from "../components/RichText.vue";
+import MessageCard from "../components/MessageCard.vue";
 import MessageDetail from "../components/MessageDetail.vue";
+import { DynamicScroller, DynamicScrollerItem } from "vue-virtual-scroller";
+import "vue-virtual-scroller/dist/vue-virtual-scroller.css";
 
-interface MsgEntity {
-  type: string;
-  offset: number;
-  length: number;
-  url?: string;
-  language?: string;
-  custom_emoji_id?: string;
-  user_id?: number;
-}
-
-interface MediaItem {
-  id: number;
-  kind: string;
-  status: string;
-  has_spoiler: boolean;
-  width: number | null;
-  height: number | null;
-  duration: number | null;
-  mime: string | null;
-  has_thumb: boolean;
-  url: string;
-  thumb_url: string;
-}
-
-interface Msg {
-  id: number;
-  content_type: string;
-  text: string | null;
-  caption: string | null;
-  date: string;
-  sender_name: string | null;
-  forward_kind: string;
-  forward_name: string | null;
-  message_link: string | null;
-  media: MediaItem[];
-  entities?: MsgEntity[];
-  caption_entities?: MsgEntity[];
-  media_group_id?: string | null;
-  reply_to_message_id?: number | null;
-  quote_text?: string | null;
-  message_thread_id?: number | null;
-  is_topic_message?: boolean;
-}
+type Msg = PublicMessage;
 
 const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
 const PAGE_SIZE = 50;
+
+const chatId = computed<number | null>(() => {
+  const raw = route.params.id;
+  const value = Number(Array.isArray(raw) ? raw[0] : raw);
+  return Number.isInteger(value) && value > 0 ? value : null;
+});
+const isChat = computed(() => route.name === "chat" || chatId.value != null);
+const chatTitle = ref<string | null>(null);
+const title = computed(
+  () =>
+    chatTitle.value ||
+    (chatId.value != null
+      ? t("chat.sourceTitle", { id: chatId.value })
+      : t("chat.title")),
+);
+
+async function loadChatTitle(id: number | null) {
+  if (id == null) {
+    chatTitle.value = null;
+    return;
+  }
+  try {
+    const items = (await api.listChats(200)).items;
+    chatTitle.value = items.find((chat) => chat.tg_chat_id === id)?.title ?? null;
+  } catch {
+    chatTitle.value = null;
+  }
+}
+
 const messages = ref<Msg[]>([]);
 const loading = ref(true);
 const loadingMore = ref(false);
 const loadMoreFailed = ref(false);
 const nextCursor = ref<number | null>(null);
 const detailId = ref<number | null>(null);
-const sentinel = ref<HTMLElement | null>(null);
-let observer: IntersectionObserver | null = null;
+const scrollerRef = ref<any>(null);
+let atTop = true;
+
+async function fetchPage(cursor?: number | null) {
+  return api.messages(PAGE_SIZE, cursor ?? null, chatId.value);
+}
 
 async function refresh() {
   try {
-    const data = await api.messages(PAGE_SIZE);
+    const data = await fetchPage();
     messages.value = data.items || [];
     nextCursor.value = data.next_cursor ?? null;
     loadMoreFailed.value = false;
@@ -86,7 +81,7 @@ async function loadMore() {
   loadingMore.value = true;
   loadMoreFailed.value = false;
   try {
-    const data = await api.messages(PAGE_SIZE, nextCursor.value);
+    const data = await fetchPage(nextCursor.value);
     const seen = new Set(messages.value.map((m) => m.id));
     for (const item of data.items || []) {
       if (!seen.has(item.id)) {
@@ -99,29 +94,49 @@ async function loadMore() {
     loadMoreFailed.value = true;
   } finally {
     loadingMore.value = false;
-    if (!loadMoreFailed.value) reobserve();
   }
 }
 
-function reobserve() {
-  if (!observer || !sentinel.value) return;
-  observer.unobserve(sentinel.value);
-  observer.observe(sentinel.value);
+function onScroll(event: Event) {
+  const el = event.currentTarget as HTMLElement;
+  atTop = el.scrollTop <= 8;
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) void loadMore();
 }
 
-function setupObserver() {
-  if (observer || !sentinel.value) return;
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) void loadMore();
-    },
-    { rootMargin: "200px 0px" },
-  );
-  observer.observe(sentinel.value);
+function keepAtTop(wasAtTop: boolean) {
+  if (!wasAtTop) return;
+  void nextTick(() => scrollerRef.value?.scrollToPosition?.(0));
+}
+
+function goBack() {
+  if (window.history.length > 1) router.back();
+  else void router.push("/");
 }
 
 let socket: WebSocket | null = null;
 let closed = false;
+let liveTimer: number | undefined;
+
+function mergeLatest() {
+  if (chatId.value == null) return;
+  void (async () => {
+    try {
+      const data = await fetchPage();
+      const wasAtTop = atTop;
+      const merged = new Map(messages.value.map((m) => [m.id, m]));
+      for (const item of data.items || []) merged.set(item.id, item);
+      messages.value = [...merged.values()].sort((a, b) => b.id - a.id);
+      keepAtTop(wasAtTop);
+    } catch {
+      /* ignore transient refresh failures */
+    }
+  })();
+}
+
+function scheduleLiveRefresh() {
+  window.clearTimeout(liveTimer);
+  liveTimer = window.setTimeout(mergeLatest, 350);
+}
 
 function connectWs() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -129,10 +144,17 @@ function connectWs() {
   socket.onmessage = (ev) => {
     try {
       const data = JSON.parse(ev.data);
-      if (data.type === "message" && data.item) {
-        const idx = messages.value.findIndex((m) => m.id === data.item.id);
-        if (idx >= 0) messages.value[idx] = data.item;
-        else messages.value.unshift(data.item);
+      if (data.type !== "message" || !data.item) return;
+      if (chatId.value != null) {
+        scheduleLiveRefresh();
+        return;
+      }
+      const wasAtTop = atTop;
+      const idx = messages.value.findIndex((m) => m.id === data.item.id);
+      if (idx >= 0) messages.value[idx] = data.item;
+      else {
+        messages.value.unshift(data.item);
+        keepAtTop(wasAtTop);
       }
     } catch {
       /* ignore malformed frames */
@@ -143,17 +165,30 @@ function connectWs() {
   };
 }
 
-onMounted(async () => {
+async function resetAndLoad() {
+  detailId.value = null;
+  messages.value = [];
+  nextCursor.value = null;
+  loadMoreFailed.value = false;
+  atTop = true;
   await load();
+}
+
+watch(chatId, () => {
+  void loadChatTitle(chatId.value);
+  void resetAndLoad();
+});
+
+onMounted(async () => {
   await nextTick();
-  setupObserver();
+  void loadChatTitle(chatId.value);
+  await load();
   connectWs();
 });
 
 onBeforeUnmount(() => {
   closed = true;
-  observer?.disconnect();
-  observer = null;
+  window.clearTimeout(liveTimer);
   socket?.close();
 });
 </script>
@@ -161,109 +196,53 @@ onBeforeUnmount(() => {
 <template>
   <div class="flex h-full flex-col">
     <header class="flex items-center gap-2 border-b border-slate-800 bg-panel px-4 py-3">
-      <h2 class="text-sm font-semibold">{{ t("chat.title") }}</h2>
+      <button
+        v-if="isChat"
+        type="button"
+        class="rounded-md px-2 py-1 text-sm text-muted hover:bg-panel2 hover:text-slate-200"
+        :aria-label="t('chat.back')"
+        @click="goBack"
+      >
+        ←
+      </button>
+      <h2 class="text-sm font-semibold">{{ title }}</h2>
     </header>
 
-    <div class="flex-1 overflow-y-auto px-4 py-6">
-      <div v-if="loading" class="text-center text-sm text-muted">{{ t("common.loading") }}</div>
-      <div v-else-if="messages.length === 0" class="mx-auto mt-16 max-w-md text-center">
-        <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-panel2 text-2xl">💬</div>
+    <div v-if="loading" class="flex-1 px-4 py-6 text-center text-sm text-muted">
+      {{ t("common.loading") }}
+    </div>
+    <div v-else-if="messages.length === 0" class="flex-1 px-4 py-6">
+      <div class="mx-auto mt-16 max-w-md text-center">
+        <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-panel2 text-2xl">
+          💬
+        </div>
         <p class="text-slate-200">{{ t("chat.emptyTitle") }}</p>
         <p class="mt-1 text-sm text-muted">{{ t("chat.emptyHint") }}</p>
       </div>
-      <div v-else class="space-y-3">
-        <article
-          v-for="m in messages"
-          :key="m.id"
-          class="max-w-2xl rounded-2xl rounded-tl-md bg-panel px-4 py-3"
+    </div>
+    <DynamicScroller
+      v-else
+      ref="scrollerRef"
+      class="min-h-0 flex-1 px-4 py-6"
+      :items="messages"
+      :min-item-size="72"
+      key-field="id"
+      shift
+      @scroll="onScroll"
+    >
+      <template #default="{ item, active }">
+        <DynamicScrollerItem
+          :item="item"
+          :active="active"
+          :size-dependencies="[item.text, item.caption, item.media?.length]"
         >
-          <div
-            v-if="m.reply_to_message_id || m.is_topic_message"
-            class="mb-2 flex flex-wrap items-center gap-1.5 text-xs"
-          >
-            <span
-              v-if="m.reply_to_message_id"
-              class="rounded-full bg-panel2 px-2 py-0.5 text-muted"
-            >
-              {{ t("chat.replyTo", { id: m.reply_to_message_id }) }}
-            </span>
-            <span
-              v-if="m.is_topic_message"
-              class="rounded-full bg-panel2 px-2 py-0.5 text-accent"
-              :title="
-                m.message_thread_id
-                  ? t('chat.topicThread', { id: m.message_thread_id })
-                  : t('chat.topic')
-              "
-            >
-              {{ t("chat.topic") }}
-            </span>
+          <div class="pb-3">
+            <MessageCard :message="item" @open="detailId = $event" />
           </div>
-
-          <blockquote
-            v-if="m.quote_text"
-            class="mb-2 rounded-lg border-l-2 border-accent/60 bg-panel2/50 px-3 py-1.5 text-xs text-slate-300"
-            :aria-label="t('chat.quoteLabel')"
-          >
-            <RichText
-              :text="m.quote_text"
-              class="whitespace-pre-wrap break-words"
-            />
-          </blockquote>
-
-          <div class="mb-2 flex items-center gap-2 text-xs text-muted">
-            <span
-              v-if="m.forward_name && m.forward_kind !== 'none'"
-              class="rounded-full bg-panel2 px-2 py-0.5 text-accent"
-            >
-              {{ t("chat.forwardFrom", { name: m.forward_name }) }}
-            </span>
-            <span>{{ m.sender_name || t("chat.unknownSource") }}</span>
-            <span>· {{ new Date(m.date).toLocaleString() }}</span>
-            <button
-              type="button"
-              class="ml-auto rounded-md px-2 py-0.5 text-[11px] text-muted hover:bg-panel2 hover:text-slate-200"
-              :aria-label="t('chat.detail')"
-              @click="detailId = m.id"
-            >
-              {{ t("chat.detail") }}
-            </button>
-          </div>
-
-          <div v-if="m.media && m.media.length" class="mb-2 flex flex-wrap gap-2">
-            <SpoilerMedia
-              v-for="media in m.media"
-              :key="media.id"
-              :id="media.id"
-              :kind="media.kind"
-              :status="media.status"
-              :has-spoiler="media.has_spoiler"
-              :width="media.width"
-              :height="media.height"
-              :url="media.url"
-              :thumb-url="media.thumb_url"
-              :has-thumb="media.has_thumb"
-            />
-          </div>
-
-          <RichText
-            v-if="m.text"
-            :text="m.text"
-            :entities="m.entities"
-            class="whitespace-pre-wrap break-words text-sm"
-          />
-          <p v-else-if="!m.media || m.media.length === 0" class="text-sm text-muted">
-            [{{ m.content_type }}]
-          </p>
-          <RichText
-            v-if="m.caption"
-            :text="m.caption"
-            :entities="m.caption_entities"
-            class="mt-1 whitespace-pre-wrap break-words text-sm text-slate-300"
-          />
-        </article>
-
-        <div ref="sentinel" class="pb-4 pt-1 text-center">
+        </DynamicScrollerItem>
+      </template>
+      <template #after>
+        <div class="pb-4 pt-1 text-center">
           <button
             v-if="nextCursor != null"
             type="button"
@@ -283,8 +262,8 @@ onBeforeUnmount(() => {
             {{ t("chat.allLoaded") }}
           </p>
         </div>
-      </div>
-    </div>
+      </template>
+    </DynamicScroller>
 
     <MessageDetail
       v-if="detailId !== null"

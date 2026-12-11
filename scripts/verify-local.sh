@@ -104,6 +104,7 @@ require_route "POST /api/setup/verify" '@router\.post\("/verify"\)'
 require_route "GET/PUT /api/settings" 'APIRouter\(prefix="/api/settings"'
 require_route "GET/PUT /api/access" 'APIRouter\(prefix="/api/access"'
 require_route "WebSocket /ws" '@router\.websocket\("/ws"\)'
+require_route "GET /api/chats" '@router\.get\("/api/chats"\)'
 
 section "backend"
 if [[ "${PY_AVAILABLE}" -eq 1 ]]; then

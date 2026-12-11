@@ -17,7 +17,16 @@ from sqlalchemy import inspect, select
 from sqlalchemy.orm import selectinload
 
 from tgvault.config import get_settings
-from tgvault.db.models import Favorite, Media, Message, MessageTag, Note, Tag
+from tgvault.db.models import (
+    Favorite,
+    Folder,
+    Media,
+    Message,
+    MessageFolder,
+    MessageTag,
+    Note,
+    Tag,
+)
 from tgvault.db.session import session_scope
 from tgvault.logging import get_logger
 
@@ -58,6 +67,7 @@ def _message_dict(
     tags: list[str],
     favorite: bool,
     note: str | None,
+    folders: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "id": message.id,
@@ -89,6 +99,7 @@ def _message_dict(
         "tags": tags,
         "favorite": favorite,
         "note": note,
+        "folders": folders or [],
         "media": [_media_dict(m) for m in sorted(message.media, key=lambda x: x.id)],
     }
 
@@ -127,12 +138,39 @@ def _collect(scope: str) -> list[dict[str, Any]]:
                 for message_id, body in db.execute(select(Note.message_id, Note.body)):
                     notes[message_id] = body
 
+            folder_map: dict[int, list[dict[str, Any]]] = {}
+            if {"folders", "message_folders"} <= tables:
+                folder_rows = {folder.id: folder for folder in db.scalars(select(Folder))}
+                links = db.execute(
+                    select(MessageFolder.message_id, MessageFolder.folder_id).order_by(
+                        MessageFolder.message_id, MessageFolder.folder_id
+                    )
+                )
+                for message_id, folder_id in links:
+                    if folder_id is None:
+                        continue
+                    folder = folder_rows.get(folder_id)
+                    if folder is None:
+                        continue
+                    path: list[str] = []
+                    seen: set[int] = set()
+                    current: Any = folder
+                    while current is not None and current.id not in seen:
+                        seen.add(current.id)
+                        path.append(current.name)
+                        current = folder_rows.get(current.parent_id)
+                    path.reverse()
+                    folder_map.setdefault(message_id, []).append(
+                        {"id": folder.id, "name": folder.name, "path": path}
+                    )
+
             return [
                 _message_dict(
                     message,
                     tags=tag_map.get(message.id, []),
                     favorite=message.id in favorites,
                     note=notes.get(message.id),
+                    folders=folder_map.get(message.id, []),
                 )
                 for message in rows
             ]
@@ -219,7 +257,9 @@ def _render_media(
     media: dict[str, Any], media_paths: dict[int, dict[str, Any]] | None = None
 ) -> str:
     if media_paths is not None:
-        return _render_packaged_media(media, media_paths.get(media.get("id")))
+        media_id = media.get("id")
+        entry = media_paths.get(media_id) if isinstance(media_id, int) else None
+        return _render_packaged_media(media, entry)
     parts = [
         f'<span class="kind">{_esc(media.get("kind"))}</span>',
         f'<a href="{_esc(media.get("url"))}">{_esc(media.get("url"))}</a>',
@@ -428,7 +468,7 @@ def _media_records(media_ids: set[int]) -> dict[int, dict[str, Any]]:
         raise ExportError(f"读取媒体信息失败: {exc}") from exc
 
 
-def _write_zip(dest: Path, members: list[tuple[str, bytes | Path]]) -> Path:
+def _write_zip(dest: Path, members: list[tuple[str, bytes | Path | str]]) -> Path:
     dest = Path(dest)
     if dest.exists() and dest.is_dir():
         raise ExportError(f"导出目标是一个目录: {dest}")
@@ -538,7 +578,7 @@ def export_package(dest_zip: Path, scope: str = "all") -> Path:
     }
     manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2, default=str)
 
-    members: list[tuple[str, bytes | Path]] = [
+    members: list[tuple[str, bytes | Path | str]] = [
         ("manifest.json", manifest_text),
         ("export.json", json_text),
         ("export.html", html_text),
@@ -641,7 +681,7 @@ def export_stickers(dest_zip: Path, *, gif: bool = False) -> Path:
 
     with tempfile.TemporaryDirectory(prefix="tgvault-stickers-") as workdir_name:
         workdir = Path(workdir_name)
-        members: list[tuple[str, bytes | Path]] = []
+        members: list[tuple[str, bytes | Path | str]] = []
 
         for record in records:
             media_id = record["id"]

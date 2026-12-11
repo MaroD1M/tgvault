@@ -36,6 +36,11 @@ _COLUMN_UPGRADES: dict[str, dict[str, dict]] = {
         "error": {"type": "text"},
         "created_at": {"type": "text"},
     },
+    "push_subscriptions": {
+        "user_agent": {"type": "string", "length": 512},
+        "created_at": {"type": "text"},
+        "last_success_at": {"type": "text"},
+    },
 }
 
 _MEDIA_GROUP_INDEX = (
@@ -120,7 +125,6 @@ def _existing_tables(engine: Engine) -> set[str]:
 def _upgrade_with_alembic(engine: Engine) -> None:
     """按库现状选择升级路径，兼容全新库、无版本的旧库与已纳管库。"""
     from alembic import command
-
     from tgvault.db import search
 
     cfg = _alembic_config()

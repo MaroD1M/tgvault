@@ -68,7 +68,7 @@ def _version(db_path: Path) -> str | None:
     return None if row is None else row[0]
 
 
-_HEAD = "0003"
+_HEAD = "0004"
 
 
 def test_fresh_database_uses_alembic_and_is_idempotent(tmp_path, monkeypatch):

@@ -30,7 +30,16 @@ async def lifespan(app: FastAPI):
         from tgvault.settings.service import get_settings_service
 
         svc = get_settings_service()
-        if svc.is_onboarded():
+        should_start = svc.is_onboarded()
+        if not should_start:
+            try:
+                from tgvault.settings.bootstrap import import_env_if_possible
+
+                should_start = import_env_if_possible()
+            except Exception as exc:  # noqa: BLE001 - 导入失败时回退 /setup
+                log.warning("env_import_failed", error=str(exc))
+                should_start = False
+        if should_start:
             from tgvault.runtime import start_background
             from tgvault.settings.botapi_manager import get_manager
 
@@ -63,7 +72,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="TGVault", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="TGVault", version="0.2.0", lifespan=lifespan)
     app.add_middleware(CSRFMiddleware)
     app.include_router(router)
     return app

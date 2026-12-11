@@ -58,7 +58,7 @@ pending ──► downloading ──► ready
 
 - 图片：Pillow 生成 `max 512px` 的 WebP 缩略图（实际边长以配置为准）。
 - 视频：`ffmpeg -ss 1 -frames:v 1` 抽帧作封面。
-- 文档：按 MIME 显示图标；**PDF 首页缩略图为计划**（当前未实现）。
+- 文档：按 MIME 显示图标；PDF 首页渲染为缩略图（`pypdfium2`）。
 - **Telegram thumbnail 优先（已实现）**：视频/动画/文档/语音/贴纸读取 `thumbnail.file_id`，worker 先用它生成
   `thumbs/<id>.webp`；失败/缺失再回退 ffmpeg/Pillow。照片仍下载原图后本地生成。
 - HEIC：**计划/未验证**。代码对 `pillow-heif` 有可选注册，但未纳入管线验证与测试。
@@ -109,23 +109,27 @@ with LottieAnimation.from_tgs(tgs_path) as anim:
 - 单个媒体下载失败只标记该 media `failed`，不影响同组其它媒体。
 - 实现细节与能力边界见 `docs/12`。
 
-## 6. 失败与清理
+## 6. PDF 与失败清理
+
+- 文档 MIME 为 `application/pdf` 且无 Telegram 缩略图时，用 `pypdfium2` 渲染首页为 WebP（`thumb_max_px` 限制）。
 
 - 下载失败重试（指数退避，最多 `max_attempts`，默认 5）。
-- 临时文件清理：`tgvault media gc --tmp` 已实现（清理 `media/tmp` 下全部内容，暂不按 24h 过滤）。
-- 磁盘配额 `max_disk_mb` 达阈值暂停下载并告警：**计划**（当前未实现）。
+- 临时文件清理：worker 每 10 分钟按 `tmp_ttl_hours` 清理过期文件；`tgvault media gc --tmp` 可手动清空全部。
+- 磁盘配额 `max_disk_mb` 达阈值阻止新下载并标记 failed：已实现（不删除已有文件）。
 - 孤儿 blob 清理（无 media 引用的 sha256）：已实现 `tgvault media gc --orphans [--dry-run]`。
 
 ## 7. 资源与性能
 
 | 参数 | 现状 | 说明 |
 |---|---|---|
-| `max_file_size_mb` | 已实现 | 下载后、入库前校验；0=不限；超限标记 media failed |
+| `max_file_size_mb` | 已实现 | 下载后、入库前校验；0=不额外限制（仍受 Local Bot API 2000MB 约束）；超限标记 failed |
 | `thumb_max_px` | 已实现 | 传给图片/视频缩略图生成（配置/环境变量，默认 512） |
 | `sticker_format` | 已实现 | TGS 产物目标 `webp`/`gif` |
-| `download_concurrency` | 计划 | 配置字段存在，当前 worker 串行下载 |
-| `transcode_concurrency` | 计划 | 配置字段存在，当前串行转码 |
+| `download_concurrency` | 已实现 | 下载并发上限（默认 3） |
+| `transcode_concurrency` | 已实现 | 缩略图/转码并发上限（默认 2） |
+| `tmp_ttl_hours` | 已实现 | 临时文件保留时长（默认 24h） |
 | `ffmpeg_threads` | 计划 | 尚未接入 |
+| PDF 缩略图 | 已实现 | `pypdfium2` 渲染首页；加密/损坏文件跳过 |
 
 > 缩略图优先使用 Bot API 的 `thumbnail.file_id`（已实现）；照片无独立 thumbnail 时本地生成。
 > 单文件上限最终受 Local Bot API 2000MB 约束。
@@ -153,4 +157,4 @@ Telegram 允许把媒体标记为“剧透”（spoiler），TGVault 在归档�
 `local_path`）→ `blobs/<sha256>` 内容寻址去重 → 图片/视频缩略图、TGS→WebP → 标记 `ready` →
 WebSocket 推送前端；任务页展示统计并支持重试失败项。队列使用 `locked_until` 租约与 `dedup_key` 去重。
 
-待补（**计划**）：大文件真机压测、并发下载/转码池、磁盘阈值、PDF 缩略图、HEIC 实测。
+待补（**计划**）：大文件真机压测、进程级并发池、HEIC 实测。

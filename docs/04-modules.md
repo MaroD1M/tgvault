@@ -16,6 +16,7 @@ src/tgvault/
 │   ├── org_repo.py         # 标签/文件夹/收藏/备注
 │   ├── reminders.py        # 提醒 CRUD/到期查询
 │   ├── share_repo.py       # 分享令牌/公开读取/媒体范围
+│   ├── push_repo.py        # Web Push 订阅
 │   ├── custom_emojis.py    # 自定义表情缓存
 │   └── migrate.py          # Alembic / create_all + 补列 + 搜索索引
 ├── ingest/
@@ -30,20 +31,22 @@ src/tgvault/
 ├── sync/
 │   ├── queue.py            # jobs 表入队/取任务/重试/退避
 │   ├── worker.py           # 媒体下载/转码 worker
-│   └── scheduler.py        # 增量同步、提醒（当前未启动，计划）
+│   └── scheduler.py        # 增量同步、提醒（常用循环已由 runtime 管理；APScheduler 计划）
 ├── web/
 │   ├── app.py              # FastAPI 工厂/生命周期/托管 bot-api 子进程
 │   ├── routes.py           # 健康/消息/SPA 托管/子路由装配
 │   ├── auth.py             # 密码哈希/会话签名/依赖
 │   ├── auth_routes.py      # /api/login /logout /me
 │   ├── setup.py            # /api/setup/*（一次性令牌保护）
-│   ├── settings_routes.py  # /api/settings*
+│   ├── settings_routes.py  # /api/settings*（含导出/导入）
+│   ├── system_routes.py    # /api/storage, /api/about, /api/backups, /api/backup
 │   ├── access_routes.py    # /api/access/*
 │   ├── search_routes.py    # /api/search
 │   ├── org_routes.py       # /api/tags|folders|favorites|messages/{id}
 │   ├── reminder_routes.py  # /api/messages/{id}/reminder, /api/reminders
 │   ├── custom_emoji_routes.py # /api/custom-emoji/{id}
 │   ├── share_routes.py     # /api/share + /api/public/share/*
+│   ├── push_routes.py      # /api/push/config|subscribe|unsubscribe|test
 │   ├── csrf.py             # 双提交 CSRF 中间件
 │   ├── views.py            # 无 dist 时的占位页
 │   └── ws.py               # WebSocket 实时推送（进程内广播 Hub）
@@ -58,6 +61,7 @@ src/tgvault/
 │   └── rate_limit.py       # 入库滑动窗口限流
 └── export/
     ├── exporter.py         # JSON / HTML / 媒体 ZIP 导出
+    ├── importer.py         # JSON/媒体包导入
     └── backup.py           # 备份/恢复/媒体孤儿清理
 
 frontend/                   # 顶层 Vue 3 SPA（构建期 Node，产物由 web 静态托管）
@@ -165,7 +169,7 @@ async def on_message(msg: aiogram.types.Message) -> None: ...
 - 拿 Local Bot API 返回的 `file_path`（本地绝对路径），复制到临时目录后交给 `dedup` 写入 `blobs/`。
 - 统一返回 `DownloadResult(path, sha256, size)`，并更新 `media` 状态机：
   `pending → downloading → ready | failed`。
-- 单文件上限、并发上限、超时控制为**计划**（当前 worker 串行处理）。
+- 单文件上限、下载/转码并发与磁盘配额已实现；单任务超时控制仍为计划。
 
 ### 3.5 `media/dedup.py`
 
@@ -194,7 +198,7 @@ async def on_message(msg: aiogram.types.Message) -> None: ...
 ### 3.8 `web/` 与 `db/repository.py`
 
 - 已实现页面/路由：聊天流（`/`，cursor 增量加载）、搜索（`/search`）、整理（`/library`：收藏/标签/文件夹/提醒/分享管理 + 详情模态）、独立详情（`/message/{id}`）、公开分享（`/s/{token}`）、设置、访问控制、任务、引导/登录。
-- **计划页面**：按来源聊天 `/chat/{id}`；真正虚拟滚动仍计划。
+- 已实现页面补充：按来源聊天 `/chat/{id}`；消息流使用 `vue-virtual-scroller` 虚拟滚动。
 - 媒体路由：`/media/{media_id}`（鉴权后直接返回文件或缩略图）；贴纸按转码产物返回。
 - 搜索（已实现）：`db/search.py`（FTS5 trigram / LIKE 回退）；`GET /api/search` 支持 offset/type/chat_id、
   `next_offset`；前端 `/search` 高亮/过滤/加载更多。
@@ -203,16 +207,16 @@ async def on_message(msg: aiogram.types.Message) -> None: ...
 - 提醒（已实现）：`db/reminders.py` + `/api/reminders`，runtime 30s 调度通知管理员；详情/Library UI。
 - 分享（已实现）：`db/share_repo.py` + `/api/share` 与公开 `/api/public/share/{token}`；前端 `/s/{token}` 页。
 - 自定义表情（已实现）：`db/custom_emojis.py` + `/api/custom-emoji/{id}`；实体入队下载、前端 RichText 渲染。
-- 消息列表（已实现）：`GET /api/messages?limit=&cursor=` 按 id 倒序增量加载。
-- 通知（已实现）：`notify_admin_on_ingest` 开关，归档后 bot 私聊管理员；Web Push 计划。
+- 消息列表（已实现）：`GET /api/messages?limit=&cursor=&chat_id=` 按 id 倒序增量加载；`GET /api/chats` 返回来源聊天聚合。
+- 通知（已实现）：`notify_admin_on_ingest` bot 回执；Web Push 订阅/VAPID/新消息推送。
 
 ### 3.9 `settings/` 与 `web/setup.py`
 
-- `bootstrap`：首次启动生成一次性 `setup_token` 并写入 `/data/SETUP_TOKEN`（日志仅提示已生成），未完成引导时仅开放 `/setup`。
+- `bootstrap`：首次启动生成一次性 `setup_token` 并写入 `/data/SETUP_TOKEN`（启动日志会输出令牌，仅 setup 模式），未完成引导时仅开放 `/setup`。
 - `service`：读写 `settings`（明文配置）与 `secrets`（Fernet 加密机密：bot_token/api_hash 等）。
 - `botapi_manager`：应用启动/凭据/代理变更时**拉起重启** `telegram-bot-api --local` 子进程；配置代理时
   用 `proxychains4` 包裹，使其 Telegram 出站走代理（本地 127.0.0.1 直连）。
-- 配置来源：运行期以数据库为准；环境变量仅首次导入为**计划**（当前未实现，统一走 `/setup`）。
+- 配置来源：运行期以数据库为准；环境变量完整时首次启动一次性导入并跳过向导，否则走 `/setup`。
 
 ### 3.10 `access/`
 
@@ -257,4 +261,4 @@ Browser(SPA) ─► GET /api/messages ─► repository.list_messages ─► JSO
 - `IngestSource` 协议：新增来源（如 RSS、网页）只需实现 `to_message_data()`。
 - `SearchBackend` 协议（**计划**）：SQLite FTS / Meilisearch 可插拔（当前为函数模块）。
 - `StorageBackend` 协议（计划）：本地 / S3 兼容（媒体 blob）。
-- `Notifier` 协议（**计划**）：Web 推送 / bot 回执 / webhook。
+- 通知：bot 回执与 Web Push 已实现；Webhook 与可插拔 `Notifier` 协议为计划。

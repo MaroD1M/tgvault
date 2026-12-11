@@ -23,7 +23,7 @@ def configure_logging(level: str = "INFO", json: bool = True) -> None:
         processors=[
             structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
-            _redact,
+            _redact,  # type: ignore[list-item]
             structlog.processors.TimeStamper(fmt="iso", utc=True),
             renderer,
         ],

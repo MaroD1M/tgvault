@@ -88,6 +88,9 @@ def test_manager_refuses_to_start_without_proxychains(monkeypatch):
 def test_masked_settings_hides_proxy_url():
     svc = get_settings_service()
     svc.set_secret("proxy_url", "socks5://user:pass@host:1080")
-    assert svc.masked_settings()["proxy_url"] == "***"
+    masked = svc.masked_settings()
+    assert masked["proxy_url"] == "***"
+    assert masked["proxy_display"] == "socks5://host:1080"
     svc.delete_secret("proxy_url")
     assert svc.masked_settings()["proxy_url"] is None
+    assert svc.masked_settings()["proxy_display"] is None

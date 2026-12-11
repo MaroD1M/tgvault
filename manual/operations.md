@@ -62,7 +62,8 @@ docker compose exec tgvault tgvault db export --stickers /data/backups/stickers-
   缺失/未就绪媒体会跳过并在 manifest 计数。
 - 仅打包 `status=ready` 且文件存在的媒体；文件名由媒体 id/扩展名生成，不使用用户文件名。
 - `--stickers` 仅导出 ready 贴纸；`--gif` 尝试 webm/webp/tgs→GIF，工具缺失时回退原文件并在 manifest 计数。
-- `tgvault db import` 仍为计划，未实现。
+- `tgvault db import --json FILE` / `--package FILE`：导入消息与媒体；去重、逐条容错。
+- 定时备份：设置页「存储备份」可配置间隔与保留数；runtime 每 60s 检查执行。
 
 ## 5. 升级
 
@@ -94,7 +95,7 @@ sqlite3 /path/to/data/db/tgvault.db "VACUUM;"
 
 ## 7. 磁盘与清理
 
-- 监控 `/data` 使用率；`media.max_disk_mb` 阈值暂停下载为**计划**（当前未实现）。
+- 监控 `/data` 使用率；`max_disk_mb` 达到阈值会阻止新下载并标记 media failed（不删除已有文件）。
 - 清理临时文件：`tgvault media gc --tmp` 已实现（会清理 `media/tmp` 下所有内容，暂无 >24h 过滤）。
 - 清理孤儿 blob（无引用）：`tgvault media gc --orphans --dry-run` 先预览，确认后 `--orphans` 删除；
   仅处理 `media/blobs/*`，不影响被 `media.sha256` 引用的文件。
@@ -108,7 +109,7 @@ sqlite3 /path/to/data/db/tgvault.db "VACUUM;"
 | `429 retry_after` | Bot API 限流；等待 `retry_after` 秒并自动退避，勿频繁手动重试 |
 | DB 锁 | SQLite 确保单写队列 + WAL；减少并发，必要时错峰重试 |
 | 端口占用 | 改 `web.port`；8081 仅内部，冲突时改 `bot_api.port` |
-| 内存高 | 当前 worker 串行处理；并发下载/转码池与 `ffmpeg_threads` 为**计划**，暂以降低单文件/重试频率缓解 |
+| 内存高 | 下载/转码并发已可配置；`ffmpeg_threads` 与进程级池为**计划**，暂以降低并发数/重试频率缓解 |
 | 配代理后 bot 连不上 Telegram | 确认镜像有 `proxychains4`、代理 URL/认证可用；看 bot-api 日志；代理失败时不会静默直连 |
 
 ### 8.1 连接方式（长轮询 / Webhook）

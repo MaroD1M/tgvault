@@ -59,3 +59,6 @@ class MessageData:
     is_deleted: bool = False
     media: list[MediaRef] = field(default_factory=list)
     raw: dict | None = None
+    chat_type: str | None = None
+    chat_title: str | None = None
+    chat_username: str | None = None

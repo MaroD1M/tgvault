@@ -41,6 +41,8 @@ class Settings(BaseSettings):
 
     # Media / performance
     max_file_size_mb: int = 0
+    max_disk_mb: int = 0
+    tmp_ttl_hours: int = 24
     thumb_max_px: int = 512
     download_concurrency: int = 3
     transcode_concurrency: int = 2
@@ -89,6 +91,8 @@ _YAML_FIELD_MAP: dict[str, str] = {
     "bot_api.api_id": "api_id",
     "bot_api.api_hash": "api_hash",
     "media.max_file_size_mb": "max_file_size_mb",
+    "media.max_disk_mb": "max_disk_mb",
+    "media.tmp_ttl_hours": "tmp_ttl_hours",
     "media.thumb_max_px": "thumb_max_px",
     "media.download_concurrency": "download_concurrency",
     "media.transcode_concurrency": "transcode_concurrency",
