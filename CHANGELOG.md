@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2 (2026-12-12)
+
+### Fixed
+
+- 修正 Local Bot API 启动参数：使用镜像实际支持的 `--http-ip-address` 替代 `--http-address`，解决 bot-api 立即退出、无法接收 Telegram 消息的问题。
+- 增加启动参数回归测试；旧日志中的 `unrecognized`/`usage` 错误会归类为参数/镜像不兼容，而不是网络问题。
+
+### Tests
+
+- 231 项测试通过；ruff/mypy/pip-audit/前端构建通过。
+
 ## 0.2.1 (2026-12-12)
 
 ### Features

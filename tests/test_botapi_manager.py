@@ -54,6 +54,41 @@ def test_bot_api_stderr_is_logged_and_redacted(tmp_path, monkeypatch):
     assert secret not in error
 
 
+def test_botapi_uses_supported_http_ip_option(tmp_path, monkeypatch):
+    secret = "a" * 32
+    args_file = tmp_path / "args.txt"
+    exe = tmp_path / "telegram-bot-api"
+    exe.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$@\" > {args_file}\n"
+        "echo 'FATAL: Invalid api_id/api_hash' >&2\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    exe.chmod(0o755)
+    monkeypatch.setattr(
+        botapi_manager.shutil,
+        "which",
+        lambda name: str(exe) if name == botapi_manager.BIN else None,
+    )
+    svc = get_settings_service()
+    svc.set_secret("api_id", "12345")
+    svc.set_secret("api_hash", secret)
+    manager = botapi_manager.BotApiManager()
+
+    async def run() -> None:
+        assert await manager.start() is True
+        watch = manager._watch_task
+        assert watch is not None
+        await asyncio.wait_for(watch, timeout=5)
+        await manager.stop()
+
+    asyncio.run(run())
+    args = args_file.read_text(encoding="utf-8")
+    assert "--http-ip-address=127.0.0.1" in args
+    assert "--http-address=127.0.0.1" not in args
+
+
 def test_invalid_api_hash_format_is_rejected(monkeypatch):
     svc = get_settings_service()
     svc.set_secret("api_id", "12345")

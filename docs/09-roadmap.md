@@ -20,7 +20,7 @@ M0 脚手架/设计 ─► M1 Bot 转发归档 ─► M1.5 设置中心+访问�
 - [x] 前端 Vue3+TS+Vite+Tailwind 脚手架（Setup/Login/Chat/Settings/Access/Jobs）并成功构建 dist
 - [x] 加密设置服务、Local Bot API 子进程托管、访问策略与待审批
 - [x] 中英双语 UI（`lib/i18n.ts`）+ 媒体防剧透遮罩骨架（`has_spoiler` → 模糊/点击显示）
-- [x] 单元/纵切测试（crypto/auth/policy/normalize/link/queue/pipeline/commands/migrate/csrf/config/media/search/org/export/import/reminder/share/alembic/notify/thumbnails/custom-emoji/pagination/proxy/system/env-import/chats/pdf/botapi-log/share-password/revisions/delete/access-rules/saved-search/bulk）230 项通过
+- [x] 单元/纵切测试（crypto/auth/policy/normalize/link/queue/pipeline/commands/migrate/csrf/config/media/search/org/export/import/reminder/share/alembic/notify/thumbnails/custom-emoji/pagination/proxy/system/env-import/chats/pdf/botapi-log/share-password/revisions/delete/access-rules/saved-search/bulk/botapi-args）231 项通过
 - [x] 轻量旧库升级：启动时自动补缺失列/索引（SQLite，幂等）
 - [x] **Alembic 初始迁移 + 启动桥接**（空库 upgrade / 旧库 create_all+stamp / 已有版本 upgrade）
 - [x] 本地验证脚本与实机 runbook：`scripts/verify-local.sh`、`docs/verification-runbook.md`

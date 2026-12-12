@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tgvault"
-version = "0.2.1"
+version = "0.2.2"
 description = "Telegram local chat-style archive (single-image self-hosted)"
 readme = "README.md"
 requires-python = ">=3.12"

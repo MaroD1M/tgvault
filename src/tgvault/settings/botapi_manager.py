@@ -109,6 +109,8 @@ class BotApiManager:
             return "Telegram API ID/Hash 无效；请到 my.telegram.org 重新确认并保存。"
         if "can't create files" in lower or "can't create directories" in lower:
             return "数据目录不可写；检查 /data/bot-api 的权限。"
+        if "unrecognized" in lower or "usage:" in lower:
+            return "telegram-bot-api 与当前启动参数不兼容（版本差异）；请升级/重建镜像。"
         if "connection" in lower or "timed out" in lower or "timeout" in lower:
             return "bot-api 无法连接 Telegram；检查容器外网、代理和 DNS。"
         return None
@@ -210,7 +212,7 @@ class BotApiManager:
                 f"--api-id={api_id_int}",
                 f"--api-hash={api_hash}",
                 "--local",
-                "--http-address=127.0.0.1",
+                "--http-ip-address=127.0.0.1",
                 "--http-port=8081",
                 f"--dir={workdir}",
                 f"--temp-dir={workdir / 'tmp'}",
