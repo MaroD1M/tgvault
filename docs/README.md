@@ -18,6 +18,7 @@
 | 11 | [设置中心与访问控制](11-settings-and-access.md) | 首启向导、全部配置入库、白名单/待审批、持久化 |
 | 12 | [Bot 能力边界与支持矩阵](12-bot-capability-matrix.md) | 纯 Bot 可实现的更新/消息/实体/线程/限流；忽略与非目标 |
 | — | [发布与镜像构建](PUBLISHING.md) | GitHub Actions/GHCR、Synology 导入、回滚与发布检查 |
+| — | [界面预览](screenshots/chat.png) | 桌面/移动端截图（README 中集中展示） |
 
 ## 状态标记（统一约定）
 
@@ -42,8 +43,8 @@
 
 ## 已定稿决策（ADR）
 
-- 前端：**Vue 3 + TS + Vite SPA**（Tailwind；WebSocket 已实现）。shadcn-vue、TanStack Query、
-  虚拟滚动已接入（vue-virtual-scroller）；dotLottie 为**计划**；Pinia 已接入但暂未使用 store。
+- 前端：**Vue 3 + TS + Vite SPA**（Tailwind；WebSocket 已实现）。已接入 `vue-virtual-scroller`、
+  TanStack Query、Reka UI、dotLottie、PWA；Pinia 已接入但暂未使用 store。
 - 数据库：**仅 SQLite（WAL）**；SQLite FTS5 trigram 全文索引已实现（不可用时回退 LIKE）。
 - 队列：**DB 持久化 jobs 表**（无 Redis，跨重启可靠）。
 - 配置：**入库 + 应用设置界面**，首启向导；环境变量一次性导入已实现（不完整时回退向导）。

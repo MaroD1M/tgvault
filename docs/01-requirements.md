@@ -37,13 +37,13 @@
 | R09 | 保存消息的**来源元数据**：来源聊天、发送者、转发来源类型与名称、原消息链接 | P0 |
 | R10 | **本地聊天式展示**：时间线、气泡、媒体预览、来源徽标 | P0 |
 | R11 | **全文搜索**（中英文、多词）：SQLite FTS5 trigram；不可用时回退 LIKE | P1 |
-| R12 | 消息**编辑同步**（更新 text/caption/entities 与 `edit_date`，可选修订历史）；**删除事件 Bot 收不到，不支持追踪** | P1 |
+| R12 | 消息**编辑同步**（更新 text/caption/entities 与 `edit_date` + 修订历史）；**删除事件 Bot 收不到，不支持追踪** | P1 |
 | R13 | **标签 / 文件夹 / 收藏 / 备注**：API + 消息详情模态 + `/library` 浏览 | P1 |
 | R14 | **提醒**：归档条目设置时间，到期由 bot 通知管理员（详情/Library） | P2 |
 | R15 | **媒体去重**（同文件多次出现只存一份，能多处引用） | P1 |
 | R16 | **导出**：JSON / 只读 HTML / 媒体打包 ZIP | P2 |
-| R17 | **只读分享链接**：令牌/公开读取/媒体 scope + 前端 `/s/{token}` 页 | P3 |
-| R19 | 新消息**通知**：可选 bot 回执 + Web Push（需 HTTPS/权限） | P3 |
+| R17 | **只读分享链接**：令牌/可选密码/访问统计/公开读取/媒体 scope + 前端 `/s/{token}` 页 | P3 |
+| R19 | 新消息**通知**：可选 bot 私聊回执 | P3 |
 | R20 | 媒体**转 GIF / 贴纸包批量导出**（`db export --stickers [--gif]`） | P3 |
 | R21 | **访问白名单**：按对话放行用户/频道/群组，未知来源进入**待审批** | P0 |
 | R22 | **设置全部在应用界面配置**（bot 凭据、api 凭据、访问模式、媒体等），密钥加密入库 | P0 |
@@ -52,9 +52,12 @@
 | R25 | 配置与密钥**持久化**：重启/升级容器后保持有效 | P0 |
 | R26 | **中英双语 UI**：界面文案可切换中文/English，语言偏好持久化 | P0 |
 | R27 | **防剧透**：媒体 spoiler 默认模糊并点击显示（含键盘可达）；文本 `spoiler` 实体同样可揭示 | P1 |
-| R28 | **管理员 Telegram 身份绑定**：引导/设置中绑定 `admin_tg_id`，用于管理命令与内联审批鉴权 | P1 |
-| R29 | **消息上下文**：归档并展示回复关系、引用与论坛主题（`reply/quote/thread/topic`） | P1 |
+| R28 | **管理员 Telegram 身份绑定**：支持多个 `admin_tg_id`（逗号分隔），用于管理命令/提醒/审批鉴权 | P1 |
+| R29 | **消息上下文**：归档并展示回复关系、引用与论坛主题；支持回复跳转/主题过滤 | P1 |
 | R30 | **应用内代理**：设置 socks/http 代理，bot-api 的 Telegram 出站经 proxychains（实验性） | P2 |
+| R31 | **保存搜索**：名称 + 查询词 + 类型/聊天过滤，一键恢复 | P2 |
+| R32 | **批量操作**：收藏、加标签、加入文件夹、删除、导出选中消息 | P1 |
+| R33 | **PWA/离线 Shell**：Manifest、安装、Service Worker 预缓存 | P2 |
 
 > **Bot 约束**：同一时间仅运行一个 Bot；可在设置中更换 Bot Token / API 凭据（历史归档保留，新消息由新 Bot 接收）。
 > 不做多账号 / 多 Bot 并发。
@@ -133,4 +136,4 @@
 | R22/R23/R25/NFR11 | `settings/`、`web/setup`、`deploy/`（应用托管 bot-api） |
 | NFR01/NFR09 | `Dockerfile`（前端构建阶段）、`deploy/supervisord.conf` |
 | NFR03 | `db/schema.sql`、`alembic/` |
-| NFR12 | `frontend/`（Vue 3 + Vite + Tailwind + vue-virtual-scroller；shadcn-vue 为计划） |
+| NFR12 | `frontend/`（Vue 3 + Vite + Tailwind + vue-virtual-scroller + TanStack Query/Reka UI/dotLottie/PWA） |

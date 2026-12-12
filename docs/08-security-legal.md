@@ -45,7 +45,7 @@
 - 会话 Cookie：`HttpOnly`、`SameSite=Lax`（`Secure` 在反代 HTTPS 时由部署层保证）。
 - **CSRF（已实现）**：服务端下发 Cookie `tgv_csrf`，写操作（`POST/PUT/PATCH/DELETE`）需带请求头
   `X-CSRF-Token`；`GET/HEAD` 免校验；`/api/login` 与 `/api/setup/*` 豁免。详见 `manual/api.md`。
-- 失败登录限速（如 5 次/分钟/IP）为**计划**，当前未实现。
+- 失败登录限速：5 次/分钟/IP + 用户名，命中返回 429；成功登录清空计数。
 
 ### 3.2 授权
 
@@ -67,7 +67,6 @@
 - 日志脱敏：Bot Token、密码、代理 URL 永不入日志。
 - **例外**：首启 `setup_token` 在未引导阶段会输出到启动日志（便于群晖等环境获取），引导完成后文件删除；
   请限制日志访问，不要公开上传容器日志。
-- Web Push：VAPID 私钥加密存 `secrets`；订阅包含浏览器 endpoint/密钥，仅本地数据库；仅 HTTPS/localhost 可用。
 - 代理 URL 加密存 `secrets`；为 proxychains 生成的 `/data/bot-api/proxychains.conf` 含明文代理凭据，
   文件权限 0600、仅本地卷；清除代理时删除。该方案依赖 LD_PRELOAD，属实验性，需实机验证。
 
@@ -83,7 +82,7 @@
 - 所有归档数据默认只存本地 `/data`；无云同步。
 - 建议宿主机启用磁盘加密（LUKS 等）。
 - 备份文件加密后存放；`encryption.key`、数据库、媒体都需纳入备份策略。
-- **计划**：「一键删除某聊天/某消息及其媒体」尚未实现（当前无删除接口）。
+- 本地消息删除：`DELETE /api/messages/{id}`；清理无引用媒体/缩略图与消息分享链接，**不影响 Telegram 原消息**。
 
 ## 5. 运维安全清单
 

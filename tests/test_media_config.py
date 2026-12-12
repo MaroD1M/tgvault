@@ -16,7 +16,11 @@ from tgvault.sync import worker
 
 
 def _create_media(
-    *, kind: str = "photo", sticker_format: str | None = None, tg_message_id: int = 1
+    *,
+    kind: str = "photo",
+    sticker_format: str | None = None,
+    tg_message_id: int = 1,
+    file_unique_id: str = "u1",
 ) -> int:
     account = repository.ensure_account("bot", 0)
     data = MessageData(
@@ -29,7 +33,7 @@ def _create_media(
             MediaRef(
                 kind=kind,
                 file_id="f1",
-                file_unique_id="u1",
+                file_unique_id=file_unique_id,
                 sticker_format=sticker_format,
             )
         ],
@@ -115,6 +119,49 @@ def test_sticker_target_uses_configured_format(tmp_path, monkeypatch):
 
     assert captured == {"source_format": "tgs", "target": "gif"}
     assert repository.get_media(media_id).status == "ready"
+
+
+def test_worker_reuses_ready_media_by_file_unique_id(tmp_path, monkeypatch):
+    src = tmp_path / "same.png"
+    _png(src)
+    first = _create_media(kind="photo", tg_message_id=1, file_unique_id="same-file")
+    asyncio.run(
+        worker._handle(
+            "download",
+            {"media_id": first, "source": "local", "local_path": str(src)},
+        )
+    )
+    ready = repository.get_media(first)
+    assert ready is not None and ready.status == "ready"
+
+    called = {"fetch": False}
+
+    async def fake_fetch(payload, media, tmp_dir):
+        called["fetch"] = True
+        return src, src.stat().st_size
+
+    monkeypatch.setattr(worker, "_fetch", fake_fetch)
+    second = _create_media(kind="photo", tg_message_id=2, file_unique_id="same-file")
+    asyncio.run(
+        worker._handle(
+            "download",
+            {"media_id": second, "source": "local", "local_path": str(src)},
+        )
+    )
+
+    reused = repository.get_media(second)
+    assert called["fetch"] is False
+    assert reused is not None and reused.status == "ready"
+    assert reused.blob_path == ready.blob_path
+
+
+def test_static_sticker_gif_conversion(tmp_path):
+    src = tmp_path / "sticker.webp"
+    _png(src)
+    out = thumbs.image_gif(src, tmp_path / "sticker.gif", max_px=32)
+    assert out.is_file()
+    with Image.open(out) as im:
+        assert im.format == "GIF"
 
 
 def test_image_thumb_respects_max_px(tmp_path):

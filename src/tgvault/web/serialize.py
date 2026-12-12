@@ -45,6 +45,7 @@ def job_dict(j: Job) -> dict[str, Any]:
 def message_dict(m: Message) -> dict[str, Any]:
     return {
         "id": m.id,
+        "tg_chat_id": m.tg_chat_id,
         "content_type": m.content_type,
         "text": m.text,
         "caption": m.caption,

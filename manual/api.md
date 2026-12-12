@@ -65,38 +65,38 @@
 | GET | `/api/access/mode` / `PUT` | 访问模式 `personal/allowlist/open` |
 | GET | `/api/access/rules` | 规则列表 |
 | POST | `/api/access/rules` | 新增规则 `{"kind","tg_id","action","scope","username","title"}` |
+| POST | `/api/access/rules/from-message/{id}` | 将该消息来源聊天加入允许名单 |
 | DELETE | `/api/access/rules/{id}` | 删除规则 |
 | GET | `/api/access/pending` | 待审批列表 |
 | POST | `/api/access/pending/{id}/approve` | 允许（仅对之后的新消息生效；Bot 无法回溯历史） |
 | POST | `/api/access/pending/{id}/deny` | 拒绝 |
 | GET | `/api/access/audit?limit=` | 审计日志（默认 200） |
 
-### 3.3 Web Push
+### 3.3 保存搜索
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/push/config` | VAPID 公钥与开关状态 |
-| POST | `/api/push/subscribe` | 订阅 `{endpoint,keys:{p256dh,auth},user_agent?}` |
-| POST | `/api/push/unsubscribe` | 退订 `{endpoint}` |
-| POST | `/api/push/test` | 向全部订阅发送测试通知 |
-
-> 需 HTTPS 或 localhost；浏览器权限；VAPID 私钥加密存储。
+| GET | `/api/saved-searches` | 列表 |
+| POST | `/api/saved-searches` | `{name,query,filters:{type?,chat_id?}}` |
+| PATCH | `/api/saved-searches/{id}` | 更新名称/查询/过滤 |
+| DELETE | `/api/saved-searches/{id}` | 删除 |
 
 ## 4. 消息（列表）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/messages?limit=&cursor=&chat_id=&type=` | 消息列表（按 id 倒序；返回 `items` 与 `next_cursor`） |
+| GET | `/api/messages?limit=&cursor=&chat_id=&type=&thread_id=` | 消息列表（按 id 倒序；返回 `items` 与 `next_cursor`） |
 | GET | `/api/chats?limit=` | 来源聊天聚合（`tg_chat_id/title/message_count/last_date`） |
 
-- 列表仅支持 `limit`、`chat_id`、`type`（`content_type`）三个查询参数；返回 `{"items": [...]}`。
-- 单条详情、收藏、标签、备注、文件夹与搜索见 4.1；删除消息仍为计划。
+- 列表支持 `limit`、`chat_id`、`type`（`content_type`）、`thread_id`；返回 `{"items": [...]}`。
+- 单条详情、收藏、标签、备注、文件夹与搜索见 4.1；本地删除见上方端点。
 
 消息对象（实际字段）：
 
 ```json
 {
   "id": 1024,
+  "tg_chat_id": -1001234567890,
   "content_type": "photo",
   "text": null,
   "caption": "示例",
@@ -136,6 +136,14 @@
 |---|---|---|
 | GET | `/api/search?q=&limit=&offset=&type=&chat_id=` | 全文搜索 + 分页/类型/聊天过滤；返回 `next_offset` |
 | GET | `/api/messages/{id}` | 消息详情 + `tags` / `is_favorite` / `note` |
+| GET | `/api/messages/lookup?chat_id=&tg_id=` | 按 Telegram 消息定位本地 id（回复跳转） |
+| GET | `/api/messages/{id}/revisions` | 编辑历史 |
+| DELETE | `/api/messages/{id}` | 删除本地消息及无引用媒体/分享 |
+| POST | `/api/messages/bulk/favorite` | `{ids,favorite}` 批量收藏/取消 |
+| POST | `/api/messages/bulk/tags` | `{ids,tag}` 批量加标签 |
+| POST | `/api/messages/bulk/folders` | `{ids,folder_id}` 批量加入文件夹 |
+| POST | `/api/messages/bulk/delete` | `{ids}` 批量本地删除 |
+| POST | `/api/messages/bulk/export` | `{ids,format:json|html}` 下载选中导出 |
 | POST | `/api/messages/{id}/tags` | 覆盖式设置标签 `{"tags":["科技","idea"]}` |
 | POST | `/api/messages/{id}/favorite` | 切换收藏，返回 `{message_id,is_favorite}` |
 | GET | `/api/favorites` | 收藏消息列表 |
@@ -217,7 +225,6 @@ FastAPI 默认返回：
 
 以下端点**当前不存在**，仅作为后续设计目标，请勿在调用方依赖：
 
-- `DELETE /api/messages/{id}`（本地删除）
 - `/api/export`、`/api/export/{job_id}/download`（当前仅 CLI 导出）
 - `/api/sync/state`
 

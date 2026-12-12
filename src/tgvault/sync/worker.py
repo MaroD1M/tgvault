@@ -8,6 +8,7 @@ import os
 import shutil
 import time
 import weakref
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
@@ -231,7 +232,19 @@ async def _process_jobs(jobs: list) -> None:
 async def run_worker(poll_interval: float = 2.0) -> None:
     log.info("media_worker_started")
     settings = get_settings()
+    last_heartbeat = 0.0
     while True:
+        now = time.monotonic()
+        if now - last_heartbeat >= 30.0:
+            last_heartbeat = now
+            try:
+                from tgvault.settings.service import get_settings_service
+
+                get_settings_service().set_state(
+                    "worker_heartbeat", datetime.now(timezone.utc).isoformat()
+                )
+            except Exception as exc:  # noqa: BLE001 - 心跳失败不影响任务
+                log.warning("worker_heartbeat_failed", error=str(exc))
         try:
             _maybe_cleanup_tmp(settings.media_dir)
         except Exception as exc:  # noqa: BLE001 - 清理失败不退出 worker
@@ -281,6 +294,20 @@ async def _download(payload: dict) -> None:
 
     tmp_dir = media_dir / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
+    existing = repository.find_ready_media_by_unique_id(
+        media.telegram_file_unique_id, media_id
+    )
+    if existing is not None and existing.blob_path and Path(existing.blob_path).is_file():
+        repository.mark_media_ready(
+            media_id,
+            sha256=existing.sha256 or "",
+            blob_path=existing.blob_path,
+            thumb_path=existing.thumb_path,
+        )
+        log.info("media_reused", media_id=media_id, source_media_id=existing.id)
+        await _notify(repository.get_message(media.message_id))
+        return
+
     repository.mark_media_downloading(media_id)
 
     try:
@@ -318,6 +345,7 @@ async def _download(payload: dict) -> None:
                     media.sticker_format,
                     media.mime,
                     _setting_int("thumb_max_px", settings.thumb_max_px),
+                    _setting_int("ffmpeg_threads", settings.ffmpeg_threads),
                     _setting_str("sticker_format", settings.sticker_format),
                     media_dir,
                 )
@@ -440,14 +468,25 @@ def _make_thumb(
     sticker_format: str | None,
     mime: str | None,
     max_px: int,
+    ffmpeg_threads: int,
     sticker_target: str,
     media_dir: Path,
 ) -> Path | None:
     try:
         if kind == "sticker" and sticker_format == "tgs":
-            return stickers.normalize_sticker(
-                blob, media_dir / "stickers", media_id, "tgs", sticker_target
-            )
+            dest = media_dir / "stickers" / f"{media_id}.{sticker_target}"
+            try:
+                return stickers.normalize_sticker(
+                    blob, media_dir / "stickers", media_id, "tgs", sticker_target
+                )
+            except Exception as exc:  # noqa: BLE001 - 主目标失败时尝试 GIF 首帧
+                log.warning("tgs_primary_failed", media_id=media_id, error=str(exc))
+                art = dest.with_suffix(".gif")
+                try:
+                    stickers.tgs_to_image(blob, art, "gif")
+                    return thumbs.image_thumb(art, dest, max_px=max_px)
+                finally:
+                    art.unlink(missing_ok=True)
         if kind in ("photo", "sticker"):
             return thumbs.image_thumb(
                 blob, media_dir / "thumbs" / f"{media_id}.webp", max_px=max_px
@@ -458,7 +497,10 @@ def _make_thumb(
             )
         if kind in ("video", "animation", "video_note"):
             return thumbs.video_thumb(
-                blob, media_dir / "thumbs" / f"{media_id}.webp", max_px=max_px
+                blob,
+                media_dir / "thumbs" / f"{media_id}.webp",
+                max_px=max_px,
+                threads=ffmpeg_threads,
             )
     except Exception as exc:  # noqa: BLE001
         log.warning("thumb_failed", media_id=media_id, kind=kind, error=str(exc))
@@ -550,7 +592,12 @@ def _make_custom_emoji_thumb(
                     log.warning("custom_emoji_tgs_fallback_failed", error=str(fallback_exc))
                     return None
         if fmt == "webm" or (mime or "").startswith("video/"):
-            return thumbs.video_thumb(blob, dest, max_px=max_px)
+            return thumbs.video_thumb(
+                blob,
+                dest,
+                max_px=max_px,
+                threads=_setting_int("ffmpeg_threads", get_settings().ffmpeg_threads),
+            )
         return thumbs.image_thumb(blob, dest, max_px=max_px)
     except Exception as exc:  # noqa: BLE001
         log.warning("custom_emoji_thumb_failed", fmt=fmt, error=str(exc))

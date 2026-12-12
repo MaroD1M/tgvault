@@ -9,7 +9,7 @@ FRONTEND := frontend
 
 .PHONY: help install install-backend install-frontend \
 	build frontend-build compile test check verify lint fmt type \
-	docker-build image up down logs ps shell db-upgrade backup \
+	docker-build image up down logs ps shell db-upgrade db-check backup \
 	clean clean-local
 
 help:
@@ -23,6 +23,7 @@ help:
 	@echo "  make docker-build   # 构建 Docker 镜像 (docker compose build)"
 	@echo "  make up down logs ps shell"
 	@echo "  make db-upgrade     # 迁移数据库"
+	@echo "  make db-check       # integrity_check + foreign_key_check"
 	@echo "  make backup         # 备份数据"
 	@echo "  make clean          # 停止并删除容器/卷"
 	@echo "  make clean-local    # 清理本地缓存与构建产物"
@@ -88,6 +89,9 @@ shell:
 
 db-upgrade:
 	$(COMPOSE) exec tgvault tgvault db upgrade
+
+db-check:
+	$(COMPOSE) exec tgvault tgvault db check
 
 backup:
 	$(COMPOSE) exec tgvault tgvault backup create

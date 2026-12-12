@@ -27,6 +27,7 @@ function goBack() {
       :message-id="messageId"
       variant="page"
       @close="goBack"
+      @deleted="router.push('/')"
     />
     <div v-else class="grid h-full place-items-center p-6 text-center">
       <div>

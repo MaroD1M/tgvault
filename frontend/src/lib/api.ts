@@ -21,6 +21,15 @@ export interface ListResult<T> {
   items: T[];
 }
 
+export interface SavedSearch {
+  id: number;
+  name: string;
+  query: string;
+  filters: { type?: string | null; chat_id?: number | null };
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 export interface SourceChat {
   tg_chat_id: number;
   message_count: number;
@@ -68,6 +77,9 @@ export interface ShareLink {
   scope_id: number;
   expires_at: string | null;
   created_at?: string | null;
+  password_protected?: boolean;
+  view_count?: number;
+  last_viewed_at?: string | null;
 }
 
 export interface MessageEntity {
@@ -96,6 +108,7 @@ export interface PublicMedia {
 
 export interface PublicMessage {
   id: number;
+  tg_chat_id: number;
   content_type: string;
   text: string | null;
   caption: string | null;
@@ -159,29 +172,9 @@ export interface SettingsExport {
   settings: Record<string, unknown>;
 }
 
-export interface PushConfig {
-  public_key: string;
-  enabled: boolean;
-}
 
-export interface PushSubscribeBody {
-  endpoint: string;
-  keys: { p256dh: string; auth: string };
-  user_agent?: string;
-}
 
-export interface PushErrorItem {
-  endpoint: string;
-  status?: number | null;
-  error: string | null;
-}
 
-export interface PushTestResult {
-  total: number;
-  sent: number;
-  failed: number;
-  errors: PushErrorItem[];
-}
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const CSRF_COOKIE = "tgv_csrf";
@@ -229,7 +222,9 @@ async function request<T = any>(path: string, init: RequestInit = {}): Promise<T
     } catch {
       /* ignore */
     }
-    throw new Error(detail);
+    const err = new Error(detail) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -250,12 +245,80 @@ export const api = {
   listChats: (limit = 100): Promise<ListResult<SourceChat>> =>
     request(`/chats?limit=${limit}`),
 
-  messages: (limit = 50, cursor?: number | null, chatId?: number | null) => {
+  messages: (
+    limit = 50,
+    cursor?: number | null,
+    chatId?: number | null,
+    threadId?: number | null,
+  ) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (cursor != null) params.set("cursor", String(cursor));
     if (chatId != null) params.set("chat_id", String(chatId));
+    if (threadId != null) params.set("thread_id", String(threadId));
     return request(`/messages?${params.toString()}`);
   },
+
+  lookupMessage: (chatId: number, tgId: number): Promise<{ id: number }> =>
+    request(`/messages/lookup?chat_id=${chatId}&tg_id=${tgId}`),
+
+  deleteMessage: (id: number): Promise<{ ok: boolean; deleted_files: number }> =>
+    request(`/messages/${id}`, { method: "DELETE" }),
+
+  bulkFavorite: (ids: number[], favorite = true): Promise<{ changed: number }> =>
+    request("/messages/bulk/favorite", {
+      method: "POST",
+      body: JSON.stringify({ ids, favorite }),
+    }),
+  bulkTag: (ids: number[], tag: string): Promise<{ added: number }> =>
+    request("/messages/bulk/tags", {
+      method: "POST",
+      body: JSON.stringify({ ids, tag }),
+    }),
+  bulkFolder: (ids: number[], folderId: number): Promise<{ added: number }> =>
+    request("/messages/bulk/folders", {
+      method: "POST",
+      body: JSON.stringify({ ids, folder_id: folderId }),
+    }),
+  bulkDelete: (ids: number[]): Promise<{ deleted: number; deleted_files: number }> =>
+    request("/messages/bulk/delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
+  bulkExport: async (ids: number[], format: "json" | "html" = "json"): Promise<Blob> => {
+    let token = readCookie(CSRF_COOKIE);
+    if (!token) token = await refreshCsrfToken();
+    const res = await send(
+      "/messages/bulk/export",
+      { method: "POST", body: JSON.stringify({ ids, format }) },
+      token,
+    );
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        const data = await res.json();
+        detail = data.detail || detail;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail);
+    }
+    return res.blob();
+  },
+
+  listSavedSearches: (): Promise<ListResult<SavedSearch>> =>
+    request("/saved-searches"),
+  createSavedSearch: (name: string, query: string, filters: Record<string, unknown>) =>
+    request<SavedSearch>("/saved-searches", {
+      method: "POST",
+      body: JSON.stringify({ name, query, filters }),
+    }),
+  updateSavedSearch: (id: number, body: Record<string, unknown>) =>
+    request<SavedSearch>(`/saved-searches/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteSavedSearch: (id: number) =>
+    request<{ ok: boolean }>(`/saved-searches/${id}`, { method: "DELETE" }),
 
   search: (q: string, opts: SearchOptions = {}): Promise<SearchResult> => {
     const params = new URLSearchParams({
@@ -269,6 +332,8 @@ export const api = {
   },
 
   getMessage: (id: number) => request(`/messages/${id}`),
+  getMessageRevisions: (id: number): Promise<ListResult<any>> =>
+    request(`/messages/${id}/revisions`),
   toggleFavorite: (id: number) =>
     request(`/messages/${id}/favorite`, { method: "POST" }),
   setMessageTags: (id: number, tags: string[]) =>
@@ -322,19 +387,23 @@ export const api = {
     scopeType: ShareScope,
     scopeId: number,
     expiresIn?: number | null,
+    password?: string,
   ): Promise<ShareLink> => {
     const body: Record<string, unknown> = {
       scope_type: scopeType,
       scope_id: scopeId,
     };
     if (expiresIn != null) body.expires_in = expiresIn;
+    if (password?.trim()) body.password = password.trim();
     return request("/share", { method: "POST", body: JSON.stringify(body) });
   },
   listShares: (): Promise<ListResult<ShareLink>> => request("/share"),
   revokeShare: (token: string): Promise<{ ok: boolean }> =>
     request(`/share/${encodeURIComponent(token)}`, { method: "DELETE" }),
-  publicShare: (token: string): Promise<PublicShare> =>
-    request(`/public/share/${encodeURIComponent(token)}`),
+  publicShare: (token: string, password?: string): Promise<PublicShare> =>
+    request(`/public/share/${encodeURIComponent(token)}`, {
+      headers: password ? { "X-Share-Password": password } : {},
+    }),
   publicShareMediaUrl: (token: string, mediaId: number, thumb = false): string =>
     `/api/public/share/${encodeURIComponent(token)}/media/${mediaId}${
       thumb ? "?thumb=1" : ""
@@ -361,22 +430,14 @@ export const api = {
   clearProxy: () => request("/settings/proxy", { method: "DELETE" }),
   testSettings: () => request("/settings/test", { method: "POST" }),
 
-  pushConfig: (): Promise<PushConfig> => request("/push/config"),
-  pushSubscribe: (body: PushSubscribeBody) =>
-    request("/push/subscribe", { method: "POST", body: JSON.stringify(body) }),
-  pushUnsubscribe: (endpoint: string) =>
-    request("/push/unsubscribe", {
-      method: "POST",
-      body: JSON.stringify({ endpoint }),
-    }),
-  pushTest: (): Promise<PushTestResult> => request("/push/test", { method: "POST" }),
-
   getMode: () => request("/access/mode"),
   setMode: (mode: string) =>
     request("/access/mode", { method: "PUT", body: JSON.stringify({ mode }) }),
   getRules: () => request("/access/rules"),
   addRule: (body: Record<string, unknown>) =>
     request("/access/rules", { method: "POST", body: JSON.stringify(body) }),
+  allowMessageSource: (messageId: number) =>
+    request(`/access/rules/from-message/${messageId}`, { method: "POST" }),
   delRule: (id: number) => request(`/access/rules/${id}`, { method: "DELETE" }),
   getPending: () => request("/access/pending"),
   approve: (id: number) => request(`/access/pending/${id}/approve`, { method: "POST" }),

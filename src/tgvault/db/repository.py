@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import selectinload
 
-from tgvault.db.models import Account, Chat, Media, Message, utcnow
+from tgvault.db.models import Account, Chat, Media, Message, MessageRevision, ShareLink, utcnow
 from tgvault.db.session import session_scope
 from tgvault.dto import MessageData
 
@@ -55,6 +55,23 @@ def _upsert_chat(db, data: MessageData) -> None:
         chat.title = data.chat_title
     if data.chat_username and data.chat_username != chat.username:
         chat.username = data.chat_username
+
+
+def find_ready_media_by_unique_id(file_unique_id: str | None, exclude_id: int) -> Media | None:
+    if not file_unique_id:
+        return None
+    with session_scope() as db:
+        return db.scalar(
+            select(Media)
+            .where(
+                Media.telegram_file_unique_id == file_unique_id,
+                Media.id != exclude_id,
+                Media.status == "ready",
+                Media.blob_path.is_not(None),
+            )
+            .order_by(Media.id)
+            .limit(1)
+        )
 
 
 def media_for_message(message_id: int) -> list[Media]:
@@ -216,6 +233,30 @@ def update_message_content(data: MessageData) -> int | None:
         if msg is None:
             return None
 
+        changed = False
+        if data.text is not None and (
+            data.text != msg.text or (data.entities or []) != (msg.entities_json or [])
+        ):
+            changed = True
+        if data.caption is not None and (
+            data.caption != msg.caption
+            or (data.caption_entities or []) != (msg.caption_entities_json or [])
+        ):
+            changed = True
+        if data.quote_text is not None and data.quote_text != msg.quote_text:
+            changed = True
+        if changed:
+            db.add(
+                MessageRevision(
+                    message_id=msg.id,
+                    text=msg.text,
+                    caption=msg.caption,
+                    entities_json=msg.entities_json,
+                    caption_entities_json=msg.caption_entities_json,
+                    quote_text=msg.quote_text,
+                    edit_date=msg.edit_date,
+                )
+            )
         if data.text is not None:
             msg.text = data.text
             msg.entities_json = data.entities or None
@@ -228,11 +269,23 @@ def update_message_content(data: MessageData) -> int | None:
         return msg.id
 
 
+def list_message_revisions(message_id: int) -> list[MessageRevision]:
+    with session_scope() as db:
+        return list(
+            db.scalars(
+                select(MessageRevision)
+                .where(MessageRevision.message_id == message_id)
+                .order_by(MessageRevision.id.desc())
+            )
+        )
+
+
 def list_messages(
     *,
     account_id: int | None = None,
     chat_id: int | None = None,
     content_type: str | None = None,
+    thread_id: int | None = None,
     limit: int = 50,
     cursor: int | None = None,
 ) -> list[Message]:
@@ -250,9 +303,54 @@ def list_messages(
             stmt = stmt.where(Message.tg_chat_id == chat_id)
         if content_type is not None:
             stmt = stmt.where(Message.content_type == content_type)
+        if thread_id is not None:
+            stmt = stmt.where(Message.message_thread_id == thread_id)
         if cursor is not None:
             stmt = stmt.where(Message.id < cursor)
         return list(db.scalars(stmt))
+
+
+def lookup_message_id(chat_id: int, tg_message_id: int) -> int | None:
+    with session_scope() as db:
+        return db.scalar(
+            select(Message.id).where(
+                Message.tg_chat_id == chat_id,
+                Message.tg_message_id == tg_message_id,
+            )
+        )
+
+
+def delete_message(message_id: int) -> dict | None:
+    """删除本地消息及其媒体；返回可清理且已无引用的文件路径。"""
+    with session_scope() as db:
+        message = db.scalar(
+            select(Message).options(selectinload(Message.media)).where(Message.id == message_id)
+        )
+        if message is None:
+            return None
+        blobs = {m.blob_path for m in message.media if m.blob_path}
+        thumbs = {m.thumb_path for m in message.media if m.thumb_path}
+        db.delete(message)
+        db.flush()
+        removable_blobs = []
+        for path in blobs:
+            still_used = db.scalar(select(Media.id).where(Media.blob_path == path).limit(1))
+            if still_used is None:
+                removable_blobs.append(path)
+        share_rows = list(
+            db.scalars(
+                select(ShareLink).where(
+                    ShareLink.scope_type == "message", ShareLink.scope_id == message_id
+                )
+            )
+        )
+        for row in share_rows:
+            db.delete(row)
+        return {
+            "blob_paths": removable_blobs,
+            "thumb_paths": sorted(thumbs),
+            "share_links": len(share_rows),
+        }
 
 
 def mark_media_ready(media_id: int, *, sha256: str, blob_path: str, thumb_path: str | None) -> None:

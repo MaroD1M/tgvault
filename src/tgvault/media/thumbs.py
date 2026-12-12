@@ -29,13 +29,43 @@ def image_thumb(src: Path, dest: Path, max_px: int = 512) -> Path:
     return dest
 
 
-def video_thumb(src: Path, dest: Path, at_sec: int = 1, max_px: int = 512) -> Path:
+def video_thumb(
+    src: Path, dest: Path, at_sec: int = 1, max_px: int = 512, threads: int = 0
+) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        "ffmpeg", "-y", "-ss", str(at_sec), "-i", str(src),
+    cmd = ["ffmpeg", "-y"]
+    if threads > 0:
+        cmd.extend(["-threads", str(threads)])
+    cmd.extend([
+        "-ss", str(at_sec), "-i", str(src),
         "-frames:v", "1", "-vf", f"scale={max_px}:-1", str(dest),
-    ]
+    ])
     subprocess.run(cmd, check=True, capture_output=True)
+    return dest
+
+
+def video_gif(src: Path, dest: Path, max_px: int = 512, threads: int = 0) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cmd = ["ffmpeg", "-y"]
+    if threads > 0:
+        cmd.extend(["-threads", str(threads)])
+    cmd.extend([
+        "-i", str(src),
+        "-vf", f"fps=12,scale={max_px}:-1:flags=lanczos",
+        "-loop", "0", str(dest),
+    ])
+    subprocess.run(cmd, check=True, capture_output=True)
+    return dest
+
+
+def image_gif(src: Path, dest: Path, max_px: int = 512) -> Path:
+    from PIL import Image
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(src) as opened:
+        image = opened.convert("RGBA")
+        image.thumbnail((max_px, max_px))
+        image.convert("P", palette=Image.Palette.ADAPTIVE).save(dest, format="GIF")
     return dest
 
 

@@ -36,10 +36,10 @@ _COLUMN_UPGRADES: dict[str, dict[str, dict]] = {
         "error": {"type": "text"},
         "created_at": {"type": "text"},
     },
-    "push_subscriptions": {
-        "user_agent": {"type": "string", "length": 512},
-        "created_at": {"type": "text"},
-        "last_success_at": {"type": "text"},
+    "share_links": {
+        "password_hash": {"type": "text"},
+        "view_count": {"type": "integer"},
+        "last_viewed_at": {"type": "text"},
     },
 }
 
@@ -55,6 +55,8 @@ def _column_type_sql(spec: dict) -> str:
     kind = spec["type"]
     if kind == "json":
         return "TEXT"
+    if kind == "integer":
+        return "INTEGER NOT NULL DEFAULT 0"
     if kind == "bigint":
         return "INTEGER"
     if kind == "text":

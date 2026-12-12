@@ -11,6 +11,9 @@ const { t, locale, setLocale } = useI18n();
 
 const loading = ref(true);
 const failed = ref(false);
+const locked = ref(false);
+const password = ref("");
+const unlockError = ref("");
 const data = ref<PublicShare | null>(null);
 
 const token = computed(() => String(route.params.token || ""));
@@ -30,11 +33,18 @@ const expiryText = computed(() => {
 async function load() {
   loading.value = true;
   failed.value = false;
+  locked.value = false;
+  unlockError.value = "";
   data.value = null;
   try {
-    data.value = await api.publicShare(token.value);
-  } catch {
-    failed.value = true;
+    data.value = await api.publicShare(token.value, password.value);
+  } catch (error: any) {
+    if (error?.status === 401) {
+      locked.value = true;
+      if (password.value) unlockError.value = t("share.unlockFailed");
+    } else {
+      failed.value = true;
+    }
   } finally {
     loading.value = false;
   }
@@ -84,6 +94,27 @@ watch(token, load, { immediate: true });
     <main class="mx-auto max-w-2xl px-4 py-6">
       <div v-if="loading" class="py-10 text-center text-sm text-muted">
         {{ t("common.loading") }}
+      </div>
+
+      <div v-else-if="locked" class="mx-auto mt-16 max-w-md text-center">
+        <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-panel2 text-2xl">
+          🔐
+        </div>
+        <h1 class="text-base font-semibold">{{ t("share.passwordTitle") }}</h1>
+        <p class="mt-1 text-sm text-muted">{{ t("share.passwordHint") }}</p>
+        <form class="mt-4 flex flex-wrap items-center justify-center gap-2" @submit.prevent="load">
+          <input
+            v-model="password"
+            type="password"
+            class="input max-w-[16rem]"
+            :placeholder="t('share.passwordPlaceholder')"
+            autocomplete="current-password"
+          />
+          <button type="submit" class="btn-primary" :disabled="loading">
+            {{ t("share.unlock") }}
+          </button>
+        </form>
+        <p v-if="unlockError" class="mt-2 text-xs text-red-400">{{ unlockError }}</p>
       </div>
 
       <div v-else-if="failed || !data" class="mx-auto mt-16 max-w-md text-center">

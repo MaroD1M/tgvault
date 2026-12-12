@@ -94,7 +94,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 | 阶段 | 期望 |
 |---|---|
 | 首次启动、尚未完成 `/setup` | `{"status":"ok","db":true,"bot_api":false}`（无凭据时 bot-api 不启动属正常） |
-| 完成 `/setup` 且凭据有效 | `{"status":"ok","db":true,"bot_api":true}` |
+| 完成 `/setup` 且凭据有效 | `status/db/bot_api` 正常；含 `worker_last_seen` 与 `disk{total,free}` |
 | 数据库异常 | `db:false`，需排查挂载/权限/SQLite 文件状态 |
 
 ### 2.4 首启令牌与登录
@@ -105,6 +105,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 | S2 | 浏览器打开 `http://<host>:8080/setup`，输入令牌并完成向导 | 引导成功；令牌文件被删除 |
 | S3 | 访问 `/login`，用向导中设置的管理员用户名/密码登录 | 登录成功，进入聊天主界面 |
 | S4 | 错误密码登录 | 返回 401，不建立会话 |
+| S5 | 同一 IP/用户名连续错误 6 次 | 第 6 次返回 429；成功登录后计数清零 |
 
 ### 2.5 Bot 凭据变更与 Local Bot API 热重启
 
@@ -112,7 +113,9 @@ curl -fsS http://127.0.0.1:8080/healthz
 |---|---|---|
 | B1 | 记录容器启动时间：`docker inspect -f '{{.State.StartedAt}}' tgvault` | 作为后续对比基线 |
 | B2 | 在设置页 Telegram Tab 修改/重新保存 bot token、`api_id`、`api_hash` | 保存成功，界面无 500 |
-| B3 | 查看 `docker compose logs` | 出现 bot-api 停止/重建相关日志（如 `bot_api_started`），bot 会话重新建立 |
+| B3 | 查看 `docker compose logs`；失败时看 `/data/logs/bot-api.log` 与设置页错误 | 出现 `bot_api_started`/`bot_api_exited`；bot 会话重新建立 |
+| B8 | 模拟 bot-api 意外退出 | 应用按 5–60s 退避自动重启；凭据/格式错误不重启 |
+| B9 | `tgvault db check` | `integrity_check: ok`、foreign_key_check 0 issue |
 | B4 | 再次 `curl /healthz` | `bot_api:true` |
 | B5 | 再次读取容器 `StartedAt` | **与 B1 相同**，说明只热重启 bot-api 子进程，未重启容器 |
 | B6 | 改坏凭据后保存 | 保存请求可返回错误或以 `bot_api:false` 体现；修复后恢复，不应导致容器崩溃循环 |
@@ -263,6 +266,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 | O3 | `/library` 收藏/标签/文件夹/提醒/分享管理 Tab | 列表正确；`GET /api/tags|folders/{id}/messages` 命中 |
 | O4 | 文件夹重命名/移动到父文件夹（含根）、删除 | 列表刷新；自引用/后代环被拒绝；删除后清空选择 |
 | O5 | 分享管理 Tab 撤销分享 | 公开链接随即 404 |
+| O6 | 编辑已归档消息 | 详情显示编辑历史；不产生重复消息 |
+| O7 | 规则搜索/动作/范围筛选、全选批量删除 | 列表即时过滤；批量删除生效 |
+| O8 | 搜索页保存搜索、重载页面后点击 | 保存词/类型恢复；同名报错；删除生效 |
+| O9 | 消息流批量收藏/标签/文件夹/导出/删除 | 操作计数正确；导出可打开；删除后列表刷新 |
 | E1 | `tgvault db export --json/--html/--package` | JSON/HTML 存在且转义；ZIP 含 export.json/html、media/ 与 manifest，缺失媒体有计数 |
 | E2 | `tgvault backup create` → `restore --target <tmp>` | SQLite 归档含 db/media/key/manifest；恢复后 DB 可打开、媒体存在 |
 | E3 | `tgvault media gc --orphans --dry-run` | 仅打印孤儿候选，不删除；去掉 dry-run 后只删无引用 blob |
@@ -280,6 +287,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 | H2 | 无登录访问 `GET /api/public/share/{token}` | 只读返回 scope 消息；无效/过期/撤销 → 404 |
 | H3 | 访问公开媒体 `.../media/{id}` | scope 内 200；越界/无 token 404 |
 | H4 | 消息详情/文件夹创建分享后访问 `/s/{token}` | 公开只读页正常；无效/过期/撤销显示空态；公开媒体可见 |
+| H5 | 创建带密码分享 | 未带密码 401；输入正确密码后可读；媒体同 Cookie 可读 |
+| H6 | 多次打开分享 | Library 的访问次数递增 |
 | H5 | 访问控制开启“新消息 bot 通知”后转发一条消息 | 管理员 bot 私聊收到摘要；关闭后不发送 |
 
 ### 2.18 前端体验 / 自定义表情
@@ -291,6 +300,9 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 | U3 | 直接访问 `/message/{id}` | 详情页可用；不存在/无权限合理报错/空态 |
 | U4 | 消息流滚动到底/点击加载更多 | vue-virtual-scroller 虚拟滚动 + cursor 增量、去重、WS 合并 |
 | U5 | 侧栏「来源聊天」点击 | 进入 `/chat/{id}`；标题/条数正确；无标题回退 ID |
+| U6 | 点击回复徽标 / 主题徽标 | 跳到被回复消息详情 / 按主题过滤；无归档回复给出提示 |
+| U7 | 消息详情删除本地归档 | 消息/媒体消失；Telegram 原消息不受影响；分享链接失效 |
+| U8 | 浏览器安装 PWA，断网后刷新 | 可安装；离线可打开 App Shell；数据接口失败有明确状态 |
 | C1 | 转发含自定义 emoji 的消息 | `custom_emojis` 任务下载；RichText 显示图片；失败回退原字符 |
 | C2 | 未就绪/不存在的 `/api/custom-emoji/{id}` | 404；成功后带长缓存头 |
 
@@ -324,16 +336,9 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 | L2 | `max_disk_mb` 设小值后继续转发 | 新下载被阻止标记 failed；已有文件不删除 |
 | L3 | `media/tmp` 放入过期文件 | worker 周期清理超过 `tmp_ttl_hours` 的文件 |
 | L4 | 转发无 Telegram thumbnail 的 PDF | 首页渲染为 WebP 缩略图；加密/损坏 PDF 降级不阻塞 |
+| L5 | 重复转发同一 `file_unique_id` 媒体 | 复用已有 blob/缩略图，不重复下载 |
+| L6 | 设置 ffmpeg 线程 / 请求 `/media/{id}?format=gif` | ffmpeg 使用配置；贴纸 GIF 生成/缓存 |
 
-### 2.22 Web Push
-
-| 编号 | 操作 | 期望结果 |
-|---|---|---|
-| W1 | HTTPS 或 localhost 打开设置页，启用 Web Push | 请求权限；订阅成功；HTTP 远程显示不支持 |
-| W2 | 发送测试通知 | 浏览器收到通知；点击聚焦/打开消息 |
-| W3 | 开启新消息推送后转发消息 | 订阅端收到推送；关闭后不再推送 |
-| W4 | 拒绝权限/不支持浏览器 | 显示明确提示，不影响其它功能 |
-| W5 | 退出/关闭订阅 | 不再接收测试与新消息推送 |
 
 ---
 
@@ -372,7 +377,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' -b "$JAR" \
 | `docker compose build` 失败于 bot-api | 固定提交拉取网络失败、编译依赖缺失、上游变更 | 检查网络/磁盘；查看失败阶段日志；可通过 `BOT_API_REF` 调整固定提交 |
 | 容器反复重启 | 端口占用、`/data` 权限、启动异常 | `docker compose logs`；确认 8080 未被占用；检查挂载目录权限 |
 | `/healthz` 中 `db:false` | 数据库路径/权限错误、SQLite 文件损坏 | 检查 `TGV_DATA_DIR`、`TGV_DB_PATH` 与 `/data/db` 权限；运行 `PRAGMA integrity_check` |
-| `bot_api:false` | 未配置凭据、二进制缺失、api_id/hash 错误、端口 8081 占用 | 完成 `/setup`；查看 `bot_api_*` 日志；容器内确认 `telegram-bot-api` 存在 |
+| `bot_api:false` | 未配置凭据、二进制缺失、api_id/hash 错误、端口 8081 占用、网络不通 | 完成 `/setup`；设置页「连接测试」看 bot-api 错误；查看 `/data/logs/bot-api.log` |
 | 找不到 `SETUP_TOKEN` | 已完成引导（令牌已删除）、数据目录不对 | 检查 `./data/SETUP_TOKEN`；已完成则直接登录 |
 | 大文件失败 | 未走 Local Bot API、超过 2000MB、磁盘不足 | 确认 `TGV_BOT_API_BASE=http://127.0.0.1:8081`、日志走本地 `file_path`；检查磁盘 |
 | 相册被拆成多条 | 聚合窗口短于消息到达间隔、非同一 `media_group` | 重试一次；确认转发的是同一相册；查看 `GROUP_DELAY` 相关日志 |

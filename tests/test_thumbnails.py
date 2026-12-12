@@ -130,7 +130,7 @@ def test_fresh_alembic_migration_has_telegram_thumb_column(tmp_path, monkeypatch
     assert "telegram_thumb_file_id" in _table_columns(db_path, "media")
     with sqlite3.connect(db_path) as conn:
         version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-    assert version == "0004"
+    assert version == "0008"
 
 
 # ------------------------------------------------------------------ worker
@@ -282,6 +282,7 @@ def test_worker_pdf_document_uses_pdf_thumbnail(tmp_path):
         None,
         "application/pdf",
         180,
+        0,
         "webp",
         tmp_path,
     )

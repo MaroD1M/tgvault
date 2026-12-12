@@ -7,7 +7,7 @@
 
 ```
 accounts 1─┬─< chats 1─< messages 1─< media
-           └─< sync_state*             ├─< message_revisions* (计划)
+           └─< sync_state*             ├─< message_revisions
                                        ├─< message_tags >─ tags
                                        ├─< message_folders >─ folders
                                        ├─< favorites (1:1)
@@ -18,7 +18,7 @@ jobs (独立队列)      settings/secrets (KV)  app_state
 share_links          access_rules          pending_requests       audit_log
 ```
 
-`* sync_state` 为 MTProto 遗留表，Bot-only 不再写入（保留以兼容旧库）；`message_revisions` 为计划表。
+`* sync_state` 为 MTProto 遗留表，Bot-only 不再写入（保留以兼容旧库）；`message_revisions` 已实现。
 
 说明：
 
@@ -28,7 +28,7 @@ share_links          access_rules          pending_requests       audit_log
 - 物理文件只存一份于 `blobs/<sha256>`；`media` 行引用 blob。
 - **计划表**：`tags` / `message_tags` / `folders` / `message_folders` / `favorites` / `notes` 对应的
   整理功能已实现：`Tag/Folder/Favorite/Note` 及 `message_tags`/`message_folders` 关联模型与 API 已就绪；
-  `message_revisions` 仍为计划。
+  `message_revisions` 已实现（编辑历史）。
   SQLite FTS5 虚拟表由启动时的 `db/search.py:ensure_index()` 按能力创建/回填。
 
 ## 2. 表结构（SQLite 参考 DDL）
@@ -91,14 +91,17 @@ CREATE TABLE messages (
     UNIQUE (account_id, tg_chat_id, tg_message_id)
 );
 
--- 计划表：编辑历史（可选启用；删除事件 Bot 收不到，故无“删除历史”）
+-- 编辑历史（删除事件 Bot 收不到，故无“删除历史”）
 CREATE TABLE message_revisions (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     message_id      INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-    text            TEXT,
-    caption         TEXT,
-    entities_json   TEXT,
-    edited_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    text                   TEXT,
+    caption                TEXT,
+    entities_json          TEXT,
+    caption_entities_json  TEXT,
+    quote_text             TEXT,
+    edit_date              TEXT,
+    created_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
 CREATE TABLE media (
@@ -189,16 +192,6 @@ CREATE TABLE custom_emojis (
 );
 CREATE INDEX ix_custom_emojis_status ON custom_emojis(status);
 
-CREATE TABLE push_subscriptions (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    endpoint        TEXT NOT NULL UNIQUE,
-    p256dh          TEXT NOT NULL,
-    auth            TEXT NOT NULL,
-    user_agent      TEXT,
-    created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    last_success_at TEXT
-);
-
 CREATE TABLE reminders (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     message_id  INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -216,12 +209,24 @@ CREATE TABLE sync_state (
     PRIMARY KEY (account_id, tg_chat_id)
 );
 
+CREATE TABLE saved_searches (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL UNIQUE,
+    query        TEXT NOT NULL,
+    filters_json TEXT,
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
 CREATE TABLE share_links (
-    token        TEXT PRIMARY KEY,
-    scope_type   TEXT NOT NULL,          -- message/folder
-    scope_id     INTEGER NOT NULL,
-    expires_at   TEXT,
-    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    token           TEXT PRIMARY KEY,
+    scope_type      TEXT NOT NULL,          -- message/folder
+    scope_id        INTEGER NOT NULL,
+    expires_at      TEXT,
+    password_hash   TEXT,
+    view_count      INTEGER NOT NULL DEFAULT 0,
+    last_viewed_at  TEXT,
+    created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
 CREATE TABLE settings (
@@ -298,7 +303,7 @@ CREATE INDEX ix_messages_date ON messages(date DESC);
 CREATE INDEX ix_messages_type ON messages(content_type);
 CREATE INDEX ix_messages_media_group ON messages(account_id, tg_chat_id, media_group_id);
 CREATE INDEX ix_messages_thread ON messages(tg_chat_id, message_thread_id, date DESC); -- 计划
-CREATE INDEX ix_message_revisions_message ON message_revisions(message_id, edited_at); -- 计划
+CREATE INDEX ix_message_revisions_message ON message_revisions(message_id);
 CREATE INDEX ix_jobs_ready ON jobs(status, next_run_at);
 CREATE INDEX ix_tags_name ON tags(name);
 CREATE INDEX ix_access_rules_lookup ON access_rules(kind, tg_id, action, scope);
@@ -369,7 +374,7 @@ class SearchBackend(Protocol):
 ## 6. 迁移与初始化
 
 - 已提供 Alembic `0001_initial`（全部 ORM 表/索引；不含 FTS5，FTS 由 `db/search.ensure_index` 建）与
-  `0002_media_thumb`、`0003_custom_emojis`、`0004_push_subscriptions`（Web Push 订阅）。
+  `0002_media_thumb`、`0003_custom_emojis`、`0004_push_subscriptions`（历史遗留，已由 `0007_drop_web_push` 删除）、`0005_share_password_stats`、`0006_message_revisions`、`0007_drop_web_push`、`0008_saved_searches`。
 - `tgvault db upgrade` 启动桥接（幂等）：
   - 空库 → `alembic upgrade head`；
   - 旧库（有表、无 `alembic_version`）→ `create_all + 补列/索引` → `alembic stamp head`；

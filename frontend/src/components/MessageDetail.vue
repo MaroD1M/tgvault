@@ -32,6 +32,7 @@ interface MediaItem {
 
 interface Detail {
   id: number;
+  tg_chat_id: number | null;
   content_type: string;
   text: string | null;
   caption: string | null;
@@ -62,6 +63,7 @@ const emit = defineEmits<{
   (e: "open"): void;
   (e: "close"): void;
   (e: "changed"): void;
+  (e: "deleted"): void;
 }>();
 
 const { t } = useI18n();
@@ -79,6 +81,7 @@ const foldersReady = ref(false);
 const selectedFolderId = ref<number | null>(null);
 
 const reminders = ref<Reminder[]>([]);
+const revisions = ref<any[]>([]);
 const reminderDraft = ref("");
 const savingReminder = ref(false);
 const deletingReminderId = ref<number | null>(null);
@@ -87,6 +90,7 @@ const savingFavorite = ref(false);
 const savingTags = ref(false);
 const savingNote = ref(false);
 const addingFolder = ref(false);
+const deleting = ref(false);
 
 const notice = ref("");
 const noticeType = ref<"ok" | "error">("ok");
@@ -107,6 +111,11 @@ async function loadDetail() {
     detail.value = data;
     currentTags.value = [...(data.tags ?? [])];
     noteDraft.value = data.note ?? "";
+    try {
+      revisions.value = (await api.getMessageRevisions(props.messageId)).items || [];
+    } catch {
+      revisions.value = [];
+    }
   } catch {
     loadFailed.value = true;
   } finally {
@@ -244,6 +253,30 @@ async function saveNote() {
   }
 }
 
+async function allowSource() {
+  try {
+    const res = await api.allowMessageSource(props.messageId);
+    showNotice(t("detail.allowSourceSaved", { target: res.title || res.tg_id }));
+  } catch (error) {
+    showNotice((error as Error).message || t("detail.saveFailed"), "error");
+  }
+}
+
+async function removeMessage() {
+  if (deleting.value) return;
+  if (!window.confirm(t("detail.deleteConfirm"))) return;
+  deleting.value = true;
+  try {
+    await api.deleteMessage(props.messageId);
+    showNotice(t("detail.deleted"));
+    emit("deleted");
+  } catch (error) {
+    showNotice((error as Error).message || t("detail.saveFailed"), "error");
+  } finally {
+    deleting.value = false;
+  }
+}
+
 async function addToFolder() {
   if (selectedFolderId.value == null || addingFolder.value) return;
   addingFolder.value = true;
@@ -371,15 +404,25 @@ onBeforeUnmount(() => {
               <span>· {{ new Date(detail.date).toLocaleString() }}</span>
             </div>
 
-            <a
-              v-if="detail.message_link"
-              :href="detail.message_link"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="mb-3 inline-block text-xs text-accent underline decoration-accent/40 underline-offset-2"
-            >
-              {{ t("detail.sourceLink") }}
-            </a>
+            <div class="mb-3 flex flex-wrap items-center gap-3">
+              <a
+                v-if="detail.message_link"
+                :href="detail.message_link"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-xs text-accent underline decoration-accent/40 underline-offset-2"
+              >
+                {{ t("detail.sourceLink") }}
+              </a>
+              <button
+                v-if="detail.tg_chat_id != null"
+                type="button"
+                class="text-xs text-muted hover:text-emerald-300"
+                @click="allowSource"
+              >
+                {{ t("detail.allowSource") }}
+              </button>
+            </div>
 
             <blockquote
               v-if="detail.quote_text"
@@ -562,6 +605,24 @@ onBeforeUnmount(() => {
                 </div>
               </section>
 
+              <section v-if="revisions.length">
+                <div class="label">{{ t("detail.revisions", { count: revisions.length }) }}</div>
+                <div class="max-h-40 space-y-2 overflow-y-auto">
+                  <div
+                    v-for="revision in revisions"
+                    :key="revision.id"
+                    class="rounded-lg border border-slate-700 bg-panel2 px-2.5 py-2 text-xs"
+                  >
+                    <div class="mb-1 text-muted">
+                      {{ revision.created_at ? new Date(revision.created_at).toLocaleString() : t("common.unknown") }}
+                    </div>
+                    <div class="whitespace-pre-wrap break-words text-slate-300">
+                      {{ revision.text || revision.caption || t("detail.revisionEmpty") }}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
               <section>
                 <div class="label">{{ t("detail.folder") }}</div>
                 <div v-if="foldersReady && folders.length === 0" class="text-xs text-muted">
@@ -592,6 +653,17 @@ onBeforeUnmount(() => {
               <section>
                 <div class="label">{{ t("share.title") }}</div>
                 <ShareLinkPanel scope-type="message" :scope-id="messageId" />
+              </section>
+
+              <section class="border-t border-red-900/40 pt-4">
+                <button
+                  type="button"
+                  class="rounded-lg border border-red-800 px-3 py-2 text-sm text-red-300 hover:bg-red-500/10"
+                  :disabled="deleting"
+                  @click="removeMessage"
+                >
+                  {{ t("detail.delete") }}
+                </button>
               </section>
             </div>
           </template>

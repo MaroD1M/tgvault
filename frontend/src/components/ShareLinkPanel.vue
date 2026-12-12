@@ -11,6 +11,7 @@ const props = defineProps<{
 const { t } = useI18n();
 
 const expiresChoice = ref("604800");
+const password = ref("");
 const activeShare = ref<ShareLink | null>(null);
 const creating = ref(false);
 const revoking = ref(false);
@@ -78,8 +79,10 @@ async function createShare() {
       props.scopeType,
       props.scopeId,
       expiresIn,
+      password.value,
     );
     activeShare.value = link;
+    password.value = "";
   } catch (error) {
     showNotice((error as Error).message || t("share.createFailed"), "error");
   } finally {
@@ -163,6 +166,18 @@ onBeforeUnmount(() => {
           </option>
         </select>
       </div>
+      <div>
+        <label class="label" :for="`share-password-${scopeType}-${scopeId}`">
+          {{ t("share.password") }}
+        </label>
+        <input
+          :id="`share-password-${scopeType}-${scopeId}`"
+          v-model="password"
+          type="password"
+          class="input max-w-[12rem]"
+          :placeholder="t('share.passwordPlaceholder')"
+        />
+      </div>
       <button
         type="button"
         class="btn-primary"
@@ -174,7 +189,13 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="space-y-2">
-      <div class="text-xs text-muted">{{ expiryText }}</div>
+      <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span>{{ expiryText }}</span>
+        <span v-if="activeShare.password_protected" class="rounded-full bg-panel2 px-2 py-0.5">
+          {{ t("share.protected") }}
+        </span>
+        <span>{{ t("share.views", { count: activeShare.view_count ?? 0 }) }}</span>
+      </div>
       <div class="flex flex-wrap items-center gap-2">
         <input
           :value="shareUrl"

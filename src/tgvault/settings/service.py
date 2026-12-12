@@ -21,8 +21,8 @@ STICKER_FORMATS = ("webp", "gif")
 PLAIN_KEYS = {
     "language", "timezone", "theme", "page_size",
     "max_file_size_mb", "access_mode", "admin_tg_id", "ingest_rate_per_min",
-    "notify_admin_on_ingest", "web_push_on_ingest", "web_push_vapid_sub",
-    "download_concurrency", "transcode_concurrency", "max_disk_mb",
+    "notify_admin_on_ingest",
+    "download_concurrency", "transcode_concurrency", "ffmpeg_threads", "max_disk_mb",
     "tmp_ttl_hours", "thumb_max_px", "sticker_format",
     "backup_interval_hours", "backup_keep",
 }
@@ -34,6 +34,7 @@ INT_SETTINGS: dict[str, tuple[int, int | None]] = {
     "ingest_rate_per_min": (1, 100000),
     "download_concurrency": (1, 64),
     "transcode_concurrency": (1, 32),
+    "ffmpeg_threads": (0, 64),
     "max_disk_mb": (0, None),
     "tmp_ttl_hours": (0, None),
     "thumb_max_px": (16, 4096),
@@ -47,6 +48,7 @@ INT_DEFAULTS: dict[str, int] = {
     "ingest_rate_per_min": 30,
     "download_concurrency": 3,
     "transcode_concurrency": 2,
+    "ffmpeg_threads": 0,
     "max_disk_mb": 0,
     "tmp_ttl_hours": 24,
     "thumb_max_px": 512,
@@ -116,6 +118,8 @@ class SettingsService:
             return self._app.transcode_concurrency
         if key == "thumb_max_px":
             return self._app.thumb_max_px
+        if key == "ffmpeg_threads":
+            return self._app.ffmpeg_threads
         return INT_DEFAULTS.get(key, 0)
 
     def get_int(self, key: str, default: int | None = None, *, minimum: int | None = None, maximum: int | None = None) -> int:
@@ -150,21 +154,19 @@ class SettingsService:
             return value if value in ACCESS_MODES else None
         if key == "sticker_format":
             return value if value in STICKER_FORMATS else None
-        if key in ("notify_admin_on_ingest", "web_push_on_ingest"):
+        if key == "notify_admin_on_ingest":
             flag = coerce_bool(value)
             return None if flag is None else ("1" if flag else "0")
         if key == "admin_tg_id":
             if value is None or str(value).strip() == "":
                 return ""
-            try:
-                return str(int(value))
-            except (TypeError, ValueError):
-                return None
+            ids = self._parse_admin_ids(value)
+            return ",".join(str(i) for i in ids) if ids else None
         if key in INT_SETTINGS:
             minimum, maximum = INT_SETTINGS[key]
             number = _coerce_int(value, minimum, maximum)
             return None if number is None else str(number)
-        if key in ("timezone", "theme", "web_push_vapid_sub"):
+        if key in ("timezone", "theme"):
             if not isinstance(value, str) or not value.strip():
                 return None
             return value.strip()
@@ -177,9 +179,8 @@ class SettingsService:
             "timezone": self.get_plain("timezone", self._app.tz) or self._app.tz,
             "theme": self.get_plain("theme", "system") or "system",
             "access_mode": self.get_access_mode(),
-            "admin_tg_id": self.get_admin_tg_id(),
+            "admin_tg_id": ",".join(str(i) for i in self.get_admin_tg_ids()) or None,
             "notify_admin_on_ingest": self.get_notify_admin_on_ingest(),
-            "web_push_on_ingest": self.get_web_push_on_ingest(),
             "sticker_format": self.get_sticker_format(),
         }
         for key, (minimum, maximum) in INT_SETTINGS.items():
@@ -257,18 +258,32 @@ class SettingsService:
         self.set_secret("admin_username", username)
         self.set_secret("admin_password_hash", password_hash)
 
+    @staticmethod
+    def _parse_admin_ids(value: Any) -> list[int]:
+        raw = str(value or "").replace(";", ",")
+        out: list[int] = []
+        for part in raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                number = int(part)
+            except (TypeError, ValueError):
+                continue
+            if number > 0 and number not in out:
+                out.append(number)
+        return out
+
+    def get_admin_tg_ids(self) -> list[int]:
+        return self._parse_admin_ids(self.get_plain("admin_tg_id"))
+
     def get_admin_tg_id(self) -> int | None:
-        raw = self.get_plain("admin_tg_id")
-        try:
-            return int(raw) if raw else None
-        except (TypeError, ValueError):
-            return None
+        ids = self.get_admin_tg_ids()
+        return ids[0] if ids else None
 
     def set_admin_tg_id(self, value: int | str | None) -> None:
-        if value in (None, ""):
-            self.set_plain("admin_tg_id", "")
-            return
-        self.set_plain("admin_tg_id", str(int(value)))
+        ids = self._parse_admin_ids(value)
+        self.set_plain("admin_tg_id", ",".join(str(i) for i in ids))
 
     def get_language(self) -> str:
         lang = self.get_plain("language", "zh") or "zh"
@@ -282,15 +297,6 @@ class SettingsService:
         if parsed is None:
             raise ValueError(f"非法通知开关值: {value}")
         self.set_plain("notify_admin_on_ingest", "1" if parsed else "0")
-
-    def get_web_push_on_ingest(self) -> bool:
-        return coerce_bool(self.get_plain("web_push_on_ingest", "false")) is True
-
-    def set_web_push_on_ingest(self, value: Any) -> None:
-        parsed = coerce_bool(value)
-        if parsed is None:
-            raise ValueError(f"非法 Web Push 开关值: {value}")
-        self.set_plain("web_push_on_ingest", "1" if parsed else "0")
 
     def get_ingest_rate_per_min(self) -> int:
         raw = self.get_plain("ingest_rate_per_min", "30") or "30"
@@ -319,13 +325,17 @@ class SettingsService:
         self.set_plain("access_mode", mode)
 
     def get_bot_credentials(self) -> dict[str, Any]:
-        """数据库优先，环境变量兜底。"""
-        token = self.get_secret("bot_token") or self._app.bot_token
-        api_id = self.get_secret("api_id") or (str(self._app.api_id) if self._app.api_id else None)
-        api_hash = self.get_secret("api_hash") or self._app.api_hash
+        """数据库优先，环境变量兜底；去掉粘贴时带上的首尾空白。"""
+        token = (self.get_secret("bot_token") or self._app.bot_token or "").strip()
+        raw_id = (self.get_secret("api_id") or str(self._app.api_id or "")).strip()
+        api_hash = (self.get_secret("api_hash") or self._app.api_hash or "").strip()
+        try:
+            api_id = int(raw_id) if raw_id else None
+        except (TypeError, ValueError):
+            api_id = None
         return {
             "bot_token": token or None,
-            "api_id": int(api_id) if api_id else None,
+            "api_id": api_id,
             "api_hash": api_hash or None,
         }
 
@@ -345,6 +355,7 @@ class SettingsService:
         return {
             "access_mode": self.get_access_mode(),
             "admin_tg_id": self.get_admin_tg_id(),
+            "admin_tg_ids": self.get_admin_tg_ids(),
             "language": self.get_language(),
             "timezone": self.get_plain("timezone", self._app.tz),
             "theme": self.get_plain("theme", "system"),
@@ -352,9 +363,9 @@ class SettingsService:
             "max_file_size_mb": self.get_int("max_file_size_mb", self._app.max_file_size_mb),
             "ingest_rate_per_min": self.get_ingest_rate_per_min(),
             "notify_admin_on_ingest": self.get_notify_admin_on_ingest(),
-            "web_push_on_ingest": self.get_web_push_on_ingest(),
             "download_concurrency": self.get_int("download_concurrency", self._app.download_concurrency),
             "transcode_concurrency": self.get_int("transcode_concurrency", self._app.transcode_concurrency),
+            "ffmpeg_threads": self.get_int("ffmpeg_threads", self._app.ffmpeg_threads),
             "max_disk_mb": self.get_int("max_disk_mb", 0),
             "tmp_ttl_hours": self.get_int("tmp_ttl_hours", 24),
             "thumb_max_px": self.get_int("thumb_max_px", self._app.thumb_max_px),

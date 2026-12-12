@@ -49,9 +49,9 @@ async def _restart_after_change(*, verify: bool = False) -> bool:
 async def update_secrets(body: dict) -> dict:
     svc = get_settings_service()
     for key in ("bot_token", "api_id", "api_hash"):
-        value = body.get(key)
+        value = str(body.get(key) or "").strip()
         if value:
-            svc.set_secret(key, str(value))
+            svc.set_secret(key, value)
     await _restart_after_change()
     return svc.masked_settings()
 
@@ -129,4 +129,6 @@ async def test_connection() -> dict:
         "telegram_ok": telegram_ok,
         "telegram_error": telegram_error,
         "bot_username": bot_username,
+        "bot_api_error": None if running else manager.last_error(),
+        "bot_api_log": str(manager.log_path),
     }

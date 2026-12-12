@@ -1,12 +1,40 @@
 # Changelog
 
+## 0.2.1 (2026-12-12)
+
+### Features
+
+- 消息上下文：回复跳转、按论坛主题过滤；消息详情本地删除（清理无引用媒体/分享链接）。
+- 编辑历史：`message_revisions` + `GET /api/messages/{id}/revisions` + 详情展示。
+- 访问控制：规则搜索/动作/范围筛选、全选批量删除、来源聊天一键加白、多管理员 ID。
+- 安全：登录失败限流（IP + 用户名，5 次/分钟）。
+- 分享：可选访问密码、访问次数/最近访问时间；密码媒体使用短期 Cookie。
+- 媒体：`telegram_file_unique_id` 复用、`ffmpeg_threads`、贴纸 `?format=gif`。
+- 运维：bot-api 退避自动重启、worker 心跳、健康检查磁盘信息、`tgvault db check`。
+- 搜索/批量：保存搜索、批量收藏/标签/文件夹/删除、选中导出 JSON/HTML。
+- 前端：TanStack Query、Reka UI Dialog、dotLottie 加载动画、PWA Manifest/离线 Shell。
+
+### Tests
+
+- 230 项测试通过；ruff/mypy/pip-audit/前端构建通过。
+
+### Removed
+
+- 移除 Web Push（VAPID、订阅/API/UI/Service Worker、`pywebpush`/`py-vapid` 依赖）；新增迁移 `0007` 删除遗留订阅表。
+
+### Fixed
+
+- bot-api 启动失败时保留 stderr 到 `/data/logs/bot-api.log`，设置页「连接测试」显示退出原因与日志路径。
+- 应用日志改为 Docker 标准输出/错误（`docker logs` / 群晖 Container Manager 可见）。
+- 保存/读取 Telegram 凭据时去除首尾空白；启动前校验 `api_id` 与 `api_hash` 格式。
+- 启动时显式创建 `/data/bot-api/tmp`。
+
 ## 0.2.0 (2026-12-11)
 
 在 0.1.0 基线上补齐通知、导入、运维与体验能力。
 
 ### Features
 
-- Web Push：VAPID、订阅/退订、测试通知、新消息推送（HTTPS/localhost）。
 - 数据导入：`db import --json/--package`，支持消息/媒体/缩略图与逐条容错。
 - 设置与备份：设置导出/导入、存储/关于、立即/定时备份与保留数清理。
 - 媒体：下载/转码并发、磁盘配额、临时文件 TTL、PDF 首页缩略图。
@@ -34,7 +62,7 @@
 - 归档：SHA256 去重、DB 任务队列/重试、WebSocket 实时、入库限流、429 退避。
 - 访问控制：personal/allowlist/open、按 id/username 规则、待审批（Web + bot 内联）、管理员绑定、命令与审计。
 - 整理：全文搜索（FTS5/LIKE、分页/过滤/高亮）、标签/文件夹/收藏/备注、提醒、文件夹重命名/移动/删除。
-- 分享：可过期/撤销令牌、公开只读页与媒体 scope 校验；bot 回执与 Web Push 通知。
+- 分享：可过期/撤销令牌、公开只读页与媒体 scope 校验；bot 回执。
 - 前端：中英双语、灯箱、system/dark/light 主题、`/message/{id}`、`/chat/{id}`、虚拟滚动、侧栏来源聊天、五 Tab 设置。
 - 数据：SQLite 备份/恢复（手动/定时）、JSON/HTML/媒体 ZIP 导入导出、贴纸/GIF 导出、孤儿媒体清理。
 - 设置：首启向导/环境导入、加密凭据、配置热重启、代理（proxychains，实验性）、设置导出导入。

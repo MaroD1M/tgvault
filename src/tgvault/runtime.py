@@ -50,8 +50,8 @@ async def reminder_tick(
     from tgvault.settings.service import get_settings_service
 
     service = get_settings_service()
-    admin_id = service.get_admin_tg_id()
-    if admin_id is None:
+    admin_ids = service.get_admin_tg_ids()
+    if not admin_ids:
         log.debug("reminder_skip_no_admin")
         return 0
 
@@ -70,12 +70,21 @@ async def reminder_tick(
     sent = 0
     for reminder in reminder_repo.due_reminders(now=now, limit=limit):
         text = _reminder_text(reminder, lang)
-        try:
-            await sender(admin_id, text)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - 单条失败不影响其它提醒
-            log.warning("reminder_send_failed", reminder_id=reminder["id"], error=str(exc))
+        delivered = False
+        for admin_id in admin_ids:
+            try:
+                await sender(admin_id, text)
+                delivered = True
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 单个管理员失败不影响其他人
+                log.warning(
+                    "reminder_send_failed",
+                    reminder_id=reminder["id"],
+                    admin_id=admin_id,
+                    error=str(exc),
+                )
+        if not delivered:
             continue
         reminder_repo.mark_sent(reminder["id"])
         sent += 1

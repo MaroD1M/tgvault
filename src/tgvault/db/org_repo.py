@@ -296,6 +296,48 @@ def delete_folder(folder_id: int) -> bool:
         return True
 
 
+def set_messages_favorite(message_ids: list[int], favorite: bool) -> int:
+    with session_scope() as db:
+        existing = set(db.scalars(select(Message.id).where(Message.id.in_(message_ids))))
+        for message_id in message_ids:
+            if message_id not in existing:
+                continue
+            row = db.get(Favorite, message_id)
+            if favorite and row is None:
+                db.add(Favorite(message_id=message_id))
+            elif not favorite and row is not None:
+                db.delete(row)
+        return len(existing)
+
+
+def add_tag_to_messages(message_ids: list[int], tag_name: Any) -> int:
+    name = _clean_name(tag_name, "标签名").lstrip("#").strip()
+    if not name:
+        raise ValueError("标签名不能为空")
+    with session_scope() as db:
+        existing = set(db.scalars(select(Message.id).where(Message.id.in_(message_ids))))
+        if not existing:
+            return 0
+        tag = db.scalar(select(Tag).where(Tag.name == name))
+        if tag is None:
+            tag = Tag(name=name)
+            db.add(tag)
+            db.flush()
+        linked = set(
+            db.scalars(
+                select(MessageTag.message_id).where(
+                    MessageTag.tag_id == tag.id, MessageTag.message_id.in_(existing)
+                )
+            )
+        )
+        added = 0
+        for message_id in existing:
+            if message_id not in linked:
+                db.add(MessageTag(message_id=message_id, tag_id=tag.id))
+                added += 1
+        return added
+
+
 def get_message_detail(message_id: int) -> dict[str, Any] | None:
     with session_scope() as db:
         message = db.scalar(

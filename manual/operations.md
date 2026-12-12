@@ -16,6 +16,16 @@ curl -fsS http://127.0.0.1:8080/healthz
 健康检查项：数据库连通（`db`）、Local Bot API 子进程是否运行（`bot_api`）。
 当前**没有** worker 心跳与磁盘余量字段（计划）。
 
+### 1.1 日志
+
+- 应用/uvicorn：`docker compose logs -f tgvault`（群晖 Container Manager 的「日志」）；
+- supervisord：`/data/logs/supervisord.log`；
+- Local Bot API：`/data/logs/bot-api.log`；设置页「连接测试」会显示最近错误及该路径。
+- bot-api 退出时应用日志会出现 `bot_api_exited`，包含返回码与脱敏后的错误摘要。
+- bot-api 意外退出会按 5–60s 退避自动重启；凭据/格式/代理配置错误不重启。
+- 数据库自检：`docker compose exec tgvault tgvault db check`（integrity_check + foreign_key_check）。
+- `/healthz` 额外返回 `worker_last_seen` 与 `disk{total,free}`。
+
 ## 2. 目录与持久化
 
 ```
@@ -109,7 +119,7 @@ sqlite3 /path/to/data/db/tgvault.db "VACUUM;"
 | `429 retry_after` | Bot API 限流；等待 `retry_after` 秒并自动退避，勿频繁手动重试 |
 | DB 锁 | SQLite 确保单写队列 + WAL；减少并发，必要时错峰重试 |
 | 端口占用 | 改 `web.port`；8081 仅内部，冲突时改 `bot_api.port` |
-| 内存高 | 下载/转码并发已可配置；`ffmpeg_threads` 与进程级池为**计划**，暂以降低并发数/重试频率缓解 |
+| 内存高 | 下载/转码并发、`ffmpeg_threads` 已可配置；进程级池为计划，暂以降低并发数/重试频率缓解 |
 | 配代理后 bot 连不上 Telegram | 确认镜像有 `proxychains4`、代理 URL/认证可用；看 bot-api 日志；代理失败时不会静默直连 |
 
 ### 8.1 连接方式（长轮询 / Webhook）
@@ -130,7 +140,7 @@ sqlite3 /path/to/data/db/tgvault.db "VACUUM;"
 - 前置 Caddy/Nginx 做 HTTPS，仅暴露 8080。
 - 修改默认密码。
 - 定期 `pip-audit` / 镜像漏洞扫描。
-- 日志脱敏检查：确保 token/密码未入日志。
+- 日志脱敏检查：确保 token/密码未入日志；bot-api 日志在 `/data/logs/bot-api.log`。
 
 ## 10. 监控建议
 

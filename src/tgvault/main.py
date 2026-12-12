@@ -71,6 +71,24 @@ def _cmd_db(args: argparse.Namespace) -> int:
             return 2
         return 0
 
+    if args.action == "check":
+        from sqlalchemy import text
+
+        from tgvault.db.session import get_engine
+
+        try:
+            with get_engine().connect() as conn:
+                integrity = conn.execute(text("PRAGMA integrity_check")).scalar()
+                foreign = list(conn.execute(text("PRAGMA foreign_key_check")))
+        except Exception as exc:  # noqa: BLE001
+            print(f"db check 失败: {exc}", file=sys.stderr)
+            return 2
+        print(f"integrity_check: {integrity}")
+        print(f"foreign_key_check: {len(foreign)} issue(s)")
+        for row in foreign[:20]:
+            print(f"  {row}", file=sys.stderr)
+        return 0 if integrity == "ok" and not foreign else 1
+
     if args.action == "import":
         from tgvault.export.importer import ImportError, import_json, import_package
 
@@ -207,7 +225,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     db = sub.add_parser("db", help="数据库")
-    db.add_argument("action", choices=["upgrade", "export", "import"])
+    db.add_argument("action", choices=["upgrade", "check", "export", "import"])
     db.add_argument("path", nargs="?", default="")
     db.add_argument(
         "--json",

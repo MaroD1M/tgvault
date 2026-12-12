@@ -43,7 +43,7 @@ pending ──► downloading ──► ready
 ## 3. 去重
 
 1. **内容层（已实现）**：下载后 `sha256` 相同 → 复用同一 blob（跨来源去重）。
-2. **协议层（计划）**：按 `telegram_file_unique_id` 提前命中并复用 blob 尚未实现。
+2. **协议层（已实现）**：下载前按 `telegram_file_unique_id` 命中已就绪媒体并复用 blob/缩略图。
 3. 存储布局：
 
 ```
@@ -84,8 +84,8 @@ with LottieAnimation.from_tgs(tgs_path) as anim:
     # 或 anim.save_animation(out_gif)
 ```
 
-- 缓存产物：`stickers/<media_id>.webp`；`?format=gif` 备选为**计划**（当前媒体路由仅支持 `?thumb=1`）。
-- 转换在 `MediaWorker` 中进行，失败降级为静态首帧 PNG（降级路径为计划）。
+- 缓存产物：`stickers/<media_id>.webp`；`/media/{id}?format=gif` 可按需生成/复用 GIF。
+- 转换在 `MediaWorker` 中进行；主格式失败时尝试 GIF 首帧再转 WebP 缩略图。
 - 贴纸包导出：`tgvault db export --stickers out.zip [--gif]`（仅 ready 贴纸；GIF 转码失败回退原文件）。
 
 ### 5.3 Emoji / 自定义表情（已实现）
@@ -128,7 +128,7 @@ with LottieAnimation.from_tgs(tgs_path) as anim:
 | `download_concurrency` | 已实现 | 下载并发上限（默认 3） |
 | `transcode_concurrency` | 已实现 | 缩略图/转码并发上限（默认 2） |
 | `tmp_ttl_hours` | 已实现 | 临时文件保留时长（默认 24h） |
-| `ffmpeg_threads` | 计划 | 尚未接入 |
+| `ffmpeg_threads` | 已实现 | ffmpeg `-threads`；0=自动 |
 | PDF 缩略图 | 已实现 | `pypdfium2` 渲染首页；加密/损坏文件跳过 |
 
 > 缩略图优先使用 Bot API 的 `thumbnail.file_id`（已实现）；照片无独立 thumbnail 时本地生成。

@@ -104,20 +104,19 @@ def _message_dict(
     }
 
 
-def _collect(scope: str) -> list[dict[str, Any]]:
+def _collect(scope: str = "all", ids: list[int] | None = None) -> list[dict[str, Any]]:
     if scope != "all":
         raise ExportError(f"不支持的导出范围: {scope!r}（当前仅支持 'all'）")
+    if ids is not None and not ids:
+        return []
 
     try:
         with session_scope() as db:
             tables = set(inspect(db.get_bind()).get_table_names())
-            rows = list(
-                db.scalars(
-                    select(Message)
-                    .options(selectinload(Message.media))
-                    .order_by(Message.date.asc(), Message.id.asc())
-                )
-            )
+            stmt = select(Message).options(selectinload(Message.media))
+            if ids is not None:
+                stmt = stmt.where(Message.id.in_(ids))
+            rows = list(db.scalars(stmt.order_by(Message.date.asc(), Message.id.asc())))
 
             tag_map: dict[int, list[str]] = {}
             if {"tags", "message_tags"} <= tables:
@@ -211,11 +210,15 @@ def _payload(messages: list[dict[str, Any]], scope: str) -> dict[str, Any]:
     }
 
 
-def export_json(dest: Path, scope: str = "all") -> Path:
-    """导出消息（含来源/转发/文本/caption/媒体元数据/时间）+ tags/favorite/note。"""
-    messages = _collect(scope)
+def export_json_text(scope: str = "all", ids: list[int] | None = None) -> str:
+    messages = _collect(scope, ids)
     payload = _payload(messages, scope)
-    text = json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+    return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+
+
+def export_json(dest: Path, scope: str = "all", ids: list[int] | None = None) -> Path:
+    """导出消息（含来源/转发/文本/caption/媒体元数据/时间）+ tags/favorite/note。"""
+    text = export_json_text(scope, ids)
     return _write_atomic(Path(dest), text)
 
 
@@ -375,10 +378,14 @@ h1 {{ font-size: 1.35rem; margin: 0 0 4px; }}
 """
 
 
-def export_html(dest: Path, scope: str = "all") -> Path:
+def export_html_text(scope: str = "all", ids: list[int] | None = None) -> str:
+    messages = _collect(scope, ids)
+    return _render_html(messages, scope)
+
+
+def export_html(dest: Path, scope: str = "all", ids: list[int] | None = None) -> Path:
     """导出为自包含只读 HTML；文本/caption 均做 HTML 转义，避免注入。"""
-    messages = _collect(scope)
-    return _write_atomic(Path(dest), _render_html(messages, scope))
+    return _write_atomic(Path(dest), export_html_text(scope, ids))
 
 
 _MIME_EXTENSIONS: dict[str, str] = {

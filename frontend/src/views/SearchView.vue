@@ -3,6 +3,9 @@ import { onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import MessageDetail from "../components/MessageDetail.vue";
+import SaveSearchDialog from "../components/SaveSearchDialog.vue";
+import LottiePulse from "../components/LottiePulse.vue";
+import { useSavedSearches } from "../composables/useSavedSearches";
 
 interface MsgEntity {
   type: string;
@@ -41,6 +44,12 @@ const loadMoreFailed = ref(false);
 const nextOffset = ref<number | null>(null);
 const activeQuery = ref("");
 const detailId = ref<number | null>(null);
+const chatFilter = ref<number | null>(null);
+const saveOpen = ref(false);
+const saveBusy = ref(false);
+const saveError = ref("");
+const { searches, isLoading: savedLoading, create: createSaved, remove: removeSaved } =
+  useSavedSearches();
 
 const typeOptions = [
   "all",
@@ -138,6 +147,7 @@ async function run(query: string, seq: number, append: boolean) {
       limit: 20,
       offset,
       type: typeFilter.value === "all" ? undefined : typeFilter.value,
+      chatId: chatFilter.value ?? undefined,
     });
     if (seq !== requestSeq) return;
     const incoming = data.items || [];
@@ -161,6 +171,41 @@ async function run(query: string, seq: number, append: boolean) {
   }
 }
 
+function applySavedSearch(saved: { query: string; filters: { type?: string | null; chat_id?: number | null } }) {
+  typeFilter.value = saved.filters.type || "all";
+  chatFilter.value = saved.filters.chat_id ?? null;
+  q.value = saved.query;
+}
+
+async function saveCurrentSearch(name: string) {
+  saveBusy.value = true;
+  saveError.value = "";
+  try {
+    await createSaved.mutateAsync({
+      name,
+      query: q.value.trim(),
+      filters: {
+        type: typeFilter.value === "all" ? undefined : typeFilter.value,
+        chat_id: chatFilter.value ?? undefined,
+      },
+    });
+    saveOpen.value = false;
+  } catch (e: any) {
+    saveError.value = e?.message || t("search.saveFailed");
+  } finally {
+    saveBusy.value = false;
+  }
+}
+
+async function deleteSavedSearch(id: number) {
+  if (!window.confirm(t("search.savedDeleteConfirm"))) return;
+  try {
+    await removeSaved.mutateAsync(id);
+  } catch (e: any) {
+    failed.value = true;
+  }
+}
+
 function loadMore() {
   if (loading.value || loadingMore.value || nextOffset.value == null) return;
   if (!activeQuery.value) return;
@@ -171,6 +216,7 @@ function loadMore() {
 
 watch(q, schedule);
 watch(typeFilter, () => schedule(q.value));
+watch(chatFilter, () => schedule(q.value));
 onBeforeUnmount(() => window.clearTimeout(timer));
 </script>
 
@@ -199,11 +245,56 @@ onBeforeUnmount(() => window.clearTimeout(timer));
             {{ typeLabel(value) }}
           </option>
         </select>
+        <button
+          type="button"
+          class="btn-ghost shrink-0"
+          :disabled="!q.trim()"
+          @click="saveError = ''; saveOpen = true"
+        >
+          {{ t("search.save") }}
+        </button>
+      </div>
+      <div v-if="chatFilter != null" class="mt-2 flex items-center gap-2 text-xs text-muted">
+        <span class="rounded-full bg-panel2 px-2 py-0.5">
+          {{ t("search.chatFilter", { id: chatFilter }) }}
+        </span>
+        <button type="button" class="text-accent hover:underline" @click="chatFilter = null">
+          {{ t("search.clearChatFilter") }}
+        </button>
+      </div>
+      <div v-if="searches.length || savedLoading" class="mt-3 flex flex-wrap items-center gap-1.5">
+        <span class="mr-1 text-xs text-muted">{{ t("search.saved") }}</span>
+        <span v-if="savedLoading" class="text-xs text-muted">{{ t("common.loading") }}</span>
+        <span
+          v-for="saved in searches"
+          :key="saved.id"
+          class="inline-flex items-center overflow-hidden rounded-full border border-slate-600 text-xs text-slate-200"
+        >
+          <button
+            type="button"
+            class="px-2 py-1 hover:bg-panel2"
+            @click="applySavedSearch(saved)"
+          >
+            {{ saved.name }}
+          </button>
+          <button
+            type="button"
+            class="border-l border-slate-700 px-2 py-1 leading-none text-muted hover:bg-red-500/10 hover:text-red-300"
+            :aria-label="t('search.savedDelete')"
+            :title="t('search.savedDelete')"
+            @click="deleteSavedSearch(saved.id)"
+          >
+            ×
+          </button>
+        </span>
       </div>
     </div>
 
     <div class="flex-1 overflow-y-auto px-4 py-6">
-      <div v-if="loading" class="text-center text-sm text-muted">{{ t("common.loading") }}</div>
+      <div v-if="loading" class="flex items-center justify-center gap-2 text-sm text-muted">
+        <LottiePulse :size="36" />
+        {{ t("common.loading") }}
+      </div>
       <div v-else-if="failed" class="text-center text-sm text-muted">{{ t("search.failed") }}</div>
       <div v-else-if="!q.trim()" class="mx-auto mt-16 max-w-md text-center">
         <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-panel2 text-2xl">
@@ -277,6 +368,14 @@ onBeforeUnmount(() => window.clearTimeout(timer));
       :message-id="detailId"
       @close="detailId = null"
       @changed="onDetailChanged"
+    />
+
+    <SaveSearchDialog
+      v-model:open="saveOpen"
+      :default-name="q.trim()"
+      :busy="saveBusy"
+      :error="saveError"
+      @save="saveCurrentSearch"
     />
   </div>
 </template>

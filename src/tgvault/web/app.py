@@ -72,7 +72,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="TGVault", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="TGVault", version="0.2.1", lifespan=lifespan)
     app.add_middleware(CSRFMiddleware)
     app.include_router(router)
     return app

@@ -7,15 +7,6 @@ import {
   type StorageInfo,
 } from "../lib/api";
 import { useI18n, type Locale } from "../lib/i18n";
-import {
-  currentSubscription,
-  disablePush,
-  enablePush,
-  pushSecure,
-  pushSupported,
-  PushError,
-  testPush,
-} from "../lib/push";
 import { useTheme, type ThemeMode } from "../lib/theme";
 
 type Tab = "general" | "telegram" | "media" | "storage" | "about";
@@ -76,25 +67,16 @@ const plain = reactive({
   sticker_format: "webp",
   download_concurrency: 2,
   transcode_concurrency: 1,
+  ffmpeg_threads: 0,
   max_disk_mb: 0,
   tmp_ttl_hours: 24,
   backup_interval_hours: 0,
   backup_keep: 7,
-  web_push_on_ingest: false,
 });
 const secrets = reactive({ bot_token: "", api_id: "", api_hash: "" });
 const proxyUrl = ref("");
 const masked = ref<any>({});
 const testResult = ref<any>(null);
-
-const pushSupportedNow = ref(pushSupported());
-const pushSecureNow = ref(pushSecure());
-const pushPermission = ref(
-  typeof Notification !== "undefined" ? Notification.permission : "unsupported",
-);
-const pushSubscribed = ref(false);
-const pushBusy = ref(false);
-const pushMessage = ref("");
 
 const timezonePresets = [
   { value: "UTC", label: "UTC" },
@@ -213,12 +195,11 @@ async function load() {
     plain.sticker_format = s.sticker_format === "gif" ? "gif" : "webp";
     plain.download_concurrency = num(s.download_concurrency, 2);
     plain.transcode_concurrency = num(s.transcode_concurrency, 1);
+    plain.ffmpeg_threads = num(s.ffmpeg_threads, 0);
     plain.max_disk_mb = num(s.max_disk_mb, 0);
     plain.tmp_ttl_hours = num(s.tmp_ttl_hours, 24);
     plain.backup_interval_hours = num(s.backup_interval_hours, 0);
     plain.backup_keep = num(s.backup_keep, 7);
-    plain.web_push_on_ingest = s.web_push_on_ingest === true;
-    await refreshPushState();
   } catch (e: any) {
     showNotice(e?.message || t("settings.loadFailed"), "error");
   }
@@ -249,6 +230,7 @@ async function saveMedia() {
       sticker_format: plain.sticker_format,
       download_concurrency: plain.download_concurrency,
       transcode_concurrency: plain.transcode_concurrency,
+      ffmpeg_threads: plain.ffmpeg_threads,
       max_disk_mb: plain.max_disk_mb,
       tmp_ttl_hours: plain.tmp_ttl_hours,
     });
@@ -323,79 +305,6 @@ async function runTest() {
     testResult.value = await api.testSettings();
   } catch (e: any) {
     testResult.value = { error: e?.message || "test failed" };
-  }
-}
-
-async function refreshPushState() {
-  pushSupportedNow.value = pushSupported();
-  pushSecureNow.value = pushSecure();
-  if (typeof Notification !== "undefined") {
-    pushPermission.value = Notification.permission;
-  }
-  pushSubscribed.value = (await currentSubscription()) !== null;
-}
-
-function pushErrorMessage(error: unknown): string {
-  if (error instanceof PushError) {
-    if (error.code === "unsupported") return t("settings.webPushUnsupported");
-    if (error.code === "insecure") return t("settings.webPushInsecure");
-    if (error.code === "denied") return t("settings.webPushDenied");
-  }
-  const message = (error as any)?.message;
-  return message || t("settings.webPushFailed");
-}
-
-async function saveWebPushToggle() {
-  try {
-    await api.putSettings({ web_push_on_ingest: plain.web_push_on_ingest });
-    showNotice(t("settings.webPushSaved"));
-  } catch (e: any) {
-    showNotice(e?.message || t("common.failed"), "error");
-  }
-}
-
-async function doEnablePush() {
-  pushBusy.value = true;
-  pushMessage.value = "";
-  try {
-    await enablePush();
-    pushMessage.value = t("settings.webPushEnabled");
-  } catch (error) {
-    pushMessage.value = pushErrorMessage(error);
-  } finally {
-    pushBusy.value = false;
-    await refreshPushState();
-  }
-}
-
-async function doDisablePush() {
-  pushBusy.value = true;
-  pushMessage.value = "";
-  try {
-    await disablePush();
-    pushMessage.value = t("settings.webPushDisabled");
-  } catch (error) {
-    pushMessage.value = pushErrorMessage(error);
-  } finally {
-    pushBusy.value = false;
-    await refreshPushState();
-  }
-}
-
-async function doTestPush() {
-  pushBusy.value = true;
-  pushMessage.value = "";
-  try {
-    const result = await testPush();
-    pushMessage.value = t("settings.webPushTestResult", {
-      sent: result.sent,
-      failed: result.failed,
-      total: result.total,
-    });
-  } catch (error) {
-    pushMessage.value = pushErrorMessage(error);
-  } finally {
-    pushBusy.value = false;
   }
 }
 
@@ -531,7 +440,9 @@ async function onImportFile(event: Event) {
 }
 
 watch(active, (tab) => {
-  if (tab === "telegram") void refreshPushState();
+  if (tab === "telegram") {
+    void runTest();
+  }
   if (tab === "storage") void ensureStorage();
   if (tab === "about") void ensureAbout();
 });
@@ -749,69 +660,19 @@ onMounted(load);
           <div v-if="testResult.telegram_error" class="break-words text-red-400">
             {{ testResult.telegram_error }}
           </div>
+          <div v-if="testResult.bot_api_error" class="space-y-1 border-t border-slate-800 pt-1">
+            <div class="text-muted">{{ t("settings.testBotApiError") }}</div>
+            <div class="whitespace-pre-wrap break-words text-red-400">
+              {{ testResult.bot_api_error }}
+            </div>
+            <div v-if="testResult.bot_api_log" class="break-all text-muted">
+              {{ t("settings.testBotApiLog") }}: {{ testResult.bot_api_log }}
+            </div>
+          </div>
           <div v-if="testResult.error" class="break-words text-red-400">{{ testResult.error }}</div>
         </div>
       </div>
 
-      <div class="card space-y-3">
-        <h3 class="text-sm font-semibold">{{ t("settings.webPushTitle") }}</h3>
-        <label class="flex items-center gap-2 text-sm" for="settings-web-push-ingest">
-          <input
-            id="settings-web-push-ingest"
-            v-model="plain.web_push_on_ingest"
-            type="checkbox"
-            :disabled="pushBusy"
-            @change="saveWebPushToggle"
-          />
-          <span>{{ t("settings.webPushOnIngest") }}</span>
-        </label>
-        <p class="text-xs text-muted">{{ t("settings.webPushHint") }}</p>
-        <p v-if="!pushSupportedNow" class="text-xs text-amber-300">
-          {{ t("settings.webPushUnsupported") }}
-        </p>
-        <p v-else-if="!pushSecureNow" class="text-xs text-amber-300">
-          {{ t("settings.webPushInsecure") }}
-        </p>
-        <div v-else class="space-y-2">
-          <p class="text-xs text-muted">
-            {{ t("settings.webPushPermission", { state: pushPermission }) }} ·
-            {{
-              pushSubscribed
-                ? t("settings.webPushStateOn")
-                : t("settings.webPushStateOff")
-            }}
-          </p>
-          <div class="flex flex-wrap gap-2">
-            <button
-              type="button"
-              class="btn-primary"
-              :disabled="pushBusy || pushSubscribed"
-              @click="doEnablePush"
-            >
-              {{ pushBusy ? t("settings.webPushBusy") : t("settings.webPushEnable") }}
-            </button>
-            <button
-              type="button"
-              class="btn-ghost"
-              :disabled="pushBusy || !pushSubscribed"
-              @click="doTestPush"
-            >
-              {{ t("settings.webPushTest") }}
-            </button>
-            <button
-              type="button"
-              class="btn-ghost"
-              :disabled="pushBusy || !pushSubscribed"
-              @click="doDisablePush"
-            >
-              {{ t("settings.webPushDisable") }}
-            </button>
-          </div>
-        </div>
-        <p v-if="pushMessage" class="break-words text-xs text-slate-300" aria-live="polite">
-          {{ pushMessage }}
-        </p>
-      </div>
     </section>
 
     <section
@@ -876,6 +737,16 @@ onMounted(load);
             />
           </div>
           <div>
+            <label class="label" for="settings-ffmpeg-threads">{{ t("settings.ffmpegThreads") }}</label>
+            <input
+              id="settings-ffmpeg-threads"
+              v-model.number="plain.ffmpeg_threads"
+              type="number"
+              min="0"
+              class="input"
+            />
+          </div>
+          <div>
             <label class="label" for="settings-max-disk">{{ t("settings.maxDiskMb") }}</label>
             <input
               id="settings-max-disk"
@@ -899,8 +770,7 @@ onMounted(load);
         <button class="btn-primary" :disabled="savingMedia" @click="saveMedia">
           {{ savingMedia ? t("common.saving") : t("settings.save") }}
         </button>
-      </div>
-    </section>
+      </div>    </section>
 
     <section
       v-else-if="active === 'storage'"

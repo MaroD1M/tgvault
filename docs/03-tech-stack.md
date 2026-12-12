@@ -12,12 +12,12 @@
 | Bot 框架 | aiogram | 3.x | 异步，`base_url` 指向 Local Bot API |
 | Web 框架 | FastAPI + Uvicorn | 0.115+ | 异步、OpenAPI、静态托管 SPA |
 | **前端** | **Vue 3 + TypeScript + Vite** | Vue 3.5 / Vite 6 | 组件化聊天 UI；虚拟滚动已接入 |
-| 前端 UI | **Tailwind CSS**；shadcn-vue（Reka UI）为**计划** | - | 当前仅 Tailwind；无障碍组件/深色模式计划 |
-| 前端状态/数据 | **Pinia（已接入）**；TanStack Query（Vue Query）为**计划** | - | 当前无 store 使用；请求缓存计划 |
+| 前端 UI | **Tailwind CSS + Reka UI** | - | 无障碍 Dialog/菜单；Tailwind 样式 |
+| 前端状态/数据 | **Pinia + TanStack Query** | - | 保存搜索等查询/缓存/失效 |
 | 前端虚拟列表 | **vue-virtual-scroller** | 3.x | 消息流 DynamicScroller |
-| Web Push | pywebpush / py-vapid | - | VAPID、订阅推送 |
-| 实时 | WebSocket + Web Push | - | 新消息/任务进度；Web Push 需 VAPID/HTTPS |
-| 贴纸渲染 | `<img>` / `<video>`；dotLottie 为**计划** | - | 当前 TGS 由后端转 WebP |
+| 实时 | WebSocket | - | 新消息/任务进度推送 |
+| 动画 | **dotLottie Vue** | - | 加载/空态动画；TGS 仍由后端转 WebP |
+| PWA | **vite-plugin-pwa** | - | Manifest、离线 App Shell、自动更新 |
 | ORM | SQLAlchemy | 2.0 | 同步 worker，异步可选 |
 | 迁移 | Alembic | 1.13+ | 仅 SQLite |
 | 校验 | Pydantic | v2 | 配置与 API 模型 |
@@ -42,8 +42,7 @@
 
 ### 选择
 
-**Vue 3 + TypeScript + Vite**，UI 目前为 **Tailwind CSS**。已接入 `vue-virtual-scroller`；以下为**计划**：
-shadcn-vue（Reka UI）、TanStack Query、dotLottie。Pinia 已接入但暂未使用 store；实时 **WebSocket** 已实现。
+**Vue 3 + TypeScript + Vite**，UI 使用 **Tailwind CSS**。已接入 `vue-virtual-scroller`、`@tanstack/vue-query`、`reka-ui`、`@lottiefiles/dotlottie-vue`、PWA（`vite-plugin-pwa`）。Pinia 已接入但暂未使用 store；实时 **WebSocket** 已实现。
 
 ### 理由
 
@@ -126,7 +125,6 @@ dependencies = [
   "httpx>=0.27", "pillow>=10.4", "pillow-heif>=0.18", "pypdfium2>=4.30",
   "rlottie-python>=1.3",
   "cryptography>=43", "structlog>=24",
-  "pywebpush>=2.0", "py-vapid>=1.9",
 ]
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "respx", "ruff", "mypy", "pre-commit", "pip-audit"]
@@ -134,12 +132,10 @@ dev = ["pytest", "pytest-asyncio", "respx", "ruff", "mypy", "pre-commit", "pip-a
 
 ### 前端 `frontend/package.json`
 
-**当前已落地**：`vue`、`vue-router`、`pinia`、`vue-virtual-scroller` + `vite`/`typescript`/`tailwindcss`。
-其中 Pinia 已接入应用但暂无 store；虚拟滚动使用 vue-virtual-scroller；没有 shadcn-vue、TanStack Query、dotLottie 依赖。
+**当前已落地**：`vue`、`vue-router`、`pinia`、`vue-virtual-scroller`、`@tanstack/vue-query`、`reka-ui`、`@lottiefiles/dotlottie-vue`、`vite-plugin-pwa` + `vite`/`typescript`/`tailwindcss`。
+TanStack Query 用于保存搜索；Reka UI 用于保存搜索对话框；dotLottie 用于加载动画；PWA 生成离线 Shell。
 
-**后续里程碑按需加入（均为计划）**：`@tanstack/vue-query`、
-`@lottiefiles/dotlottie-vue`、`reka-ui`（shadcn-vue）、`openapi-typescript`。
-均为纯前端依赖，不影响单镜像。
+**后续可选**：`openapi-typescript`、更多 Reka UI 组件化。均为纯前端依赖，不影响单镜像。
 
 **国际化**：当前使用自研轻量 `lib/i18n.ts`（`zh`/`en` 词表 + 响应式 `locale` + `localStorage` 持久化，
 零依赖）；若后续文案规模增大，可平滑替换为 `vue-i18n`。

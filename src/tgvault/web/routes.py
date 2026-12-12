@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,10 +12,11 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from tgvault.web.access_routes import router as access_router
 from tgvault.web.auth import require_user
 from tgvault.web.auth_routes import router as auth_router
+from tgvault.web.bulk_routes import router as bulk_router
 from tgvault.web.custom_emoji_routes import router as custom_emoji_router
 from tgvault.web.org_routes import router as org_router
-from tgvault.web.push_routes import router as push_router
 from tgvault.web.reminder_routes import router as reminder_router
+from tgvault.web.saved_search_routes import router as saved_search_router
 from tgvault.web.search_routes import router as search_router
 from tgvault.web.serialize import job_dict, message_dict
 from tgvault.web.settings_routes import router as settings_router
@@ -30,14 +32,15 @@ router.include_router(auth_router)
 router.include_router(setup_router)
 router.include_router(settings_router)
 router.include_router(access_router)
+router.include_router(bulk_router)
 router.include_router(search_router)
+router.include_router(saved_search_router)
 router.include_router(org_router)
 router.include_router(custom_emoji_router)
 router.include_router(reminder_router)
 router.include_router(share_router)
 router.include_router(share_public_router)
 router.include_router(system_router)
-router.include_router(push_router)
 router.include_router(ws_router)
 
 _FRONTEND_DIST = Path(os.environ.get("TGV_FRONTEND_DIST", "frontend/dist"))
@@ -46,6 +49,8 @@ _FRONTEND_DIST = Path(os.environ.get("TGV_FRONTEND_DIST", "frontend/dist"))
 @router.get("/healthz")
 def healthz() -> dict:
     db_ok = True
+    worker_last_seen: str | None = None
+    disk: dict[str, int] | None = None
     try:
         from sqlalchemy import text
 
@@ -56,12 +61,27 @@ def healthz() -> dict:
     except Exception:  # noqa: BLE001
         db_ok = False
     try:
+        from tgvault.config import get_settings
+        from tgvault.settings.service import get_settings_service
+
+        worker_last_seen = get_settings_service().get_state("worker_heartbeat")
+        usage = shutil.disk_usage(get_settings().data_dir)
+        disk = {"total": usage.total, "free": usage.free}
+    except Exception:  # noqa: BLE001 - 可观测字段失败不影响探活
+        pass
+    try:
         from tgvault.settings.botapi_manager import get_manager
 
         bot_api = get_manager().is_running()
     except Exception:  # noqa: BLE001
         bot_api = False
-    return {"status": "ok", "db": db_ok, "bot_api": bot_api}
+    return {
+        "status": "ok",
+        "db": db_ok,
+        "bot_api": bot_api,
+        "worker_last_seen": worker_last_seen,
+        "disk": disk,
+    }
 
 
 @router.get("/api/messages")
@@ -69,6 +89,7 @@ def list_messages(
     limit: int = 50,
     chat_id: int | None = None,
     type: str | None = None,
+    thread_id: int | None = None,
     cursor: int | None = None,
     _: str = Depends(require_user),
 ) -> dict:
@@ -79,6 +100,7 @@ def list_messages(
         limit=safe_limit + 1,
         chat_id=chat_id,
         content_type=type,
+        thread_id=thread_id,
         cursor=cursor,
     )
     has_more = len(rows) > safe_limit
@@ -117,12 +139,34 @@ def retry_job(job_id: int, _: str = Depends(require_user)) -> dict:
 
 
 @router.get("/media/{media_id}")
-def media_file(media_id: int, thumb: bool = False, _: str = Depends(require_user)) -> Response:
+def media_file(
+    media_id: int,
+    thumb: bool = False,
+    format: str | None = None,
+    _: str = Depends(require_user),
+) -> Response:
+    from tgvault.config import get_settings
     from tgvault.db.repository import get_media
+    from tgvault.media import stickers, thumbs
 
     row = get_media(media_id)
     if row is None:
         raise HTTPException(status_code=404, detail="媒体不存在")
+    if format == "gif":
+        if row.kind != "sticker" or not row.blob_path or not Path(row.blob_path).is_file():
+            raise HTTPException(status_code=404, detail="GIF 仅支持已就绪贴纸")
+        dest = get_settings().media_dir / "stickers" / f"{media_id}.gif"
+        if not dest.is_file():
+            try:
+                if row.sticker_format == "tgs":
+                    stickers.tgs_to_image(Path(row.blob_path), dest, "gif")
+                elif row.sticker_format == "webm":
+                    thumbs.video_gif(Path(row.blob_path), dest)
+                else:
+                    thumbs.image_gif(Path(row.blob_path), dest)
+            except Exception as exc:  # noqa: BLE001
+                raise HTTPException(status_code=500, detail=f"GIF 转码失败: {exc}") from exc
+        return FileResponse(dest, media_type="image/gif")
     path = row.thumb_path if thumb and row.thumb_path else row.blob_path
     if not path or not Path(path).is_file():
         raise HTTPException(status_code=404, detail="媒体尚未就绪")

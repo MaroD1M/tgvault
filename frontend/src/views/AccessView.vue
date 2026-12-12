@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 
@@ -13,18 +13,37 @@ const form = reactive({ kind: "user", tg_id: "", action: "allow" });
 const adminId = ref("");
 const ratePerMin = ref<number | string>(30);
 const notifyOnIngest = ref(false);
+const ruleFilter = reactive({ q: "", action: "all", scope: "all" });
+const selectedRules = ref<number[]>([]);
+const filteredRules = computed(() => {
+  const q = ruleFilter.q.trim().toLowerCase();
+  return rules.value.filter((r) => {
+    if (ruleFilter.action !== "all" && r.action !== ruleFilter.action) return false;
+    if (ruleFilter.scope !== "all" && r.scope !== ruleFilter.scope) return false;
+    if (!q) return true;
+    return [r.kind, r.tg_id, r.username, r.title, r.action, r.scope]
+      .filter((v) => v != null)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
+});
 
 function asBool(value: unknown): boolean {
   return value === true || value === 1 || value === "1" || value === "true";
 }
 
 async function load() {
+  selectedRules.value = [];
   mode.value = (await api.getMode()).mode;
   pending.value = (await api.getPending()).items;
   rules.value = (await api.getRules()).items;
   audit.value = (await api.getAudit()).items;
   const settings = await api.getSettings();
-  adminId.value = settings.admin_tg_id ? String(settings.admin_tg_id) : "";
+  const ids = Array.isArray(settings.admin_tg_ids)
+    ? settings.admin_tg_ids
+    : settings.admin_tg_id
+      ? [settings.admin_tg_id]
+      : [];
+  adminId.value = ids.join(", ");
   ratePerMin.value = settings.ingest_rate_per_min || 30;
   notifyOnIngest.value = asBool(settings.notify_admin_on_ingest);
 }
@@ -91,7 +110,34 @@ async function addRule() {
 
 async function delRule(id: number) {
   await api.delRule(id);
+  selectedRules.value = selectedRules.value.filter((v) => v !== id);
   await load();
+}
+
+function toggleRule(id: number) {
+  selectedRules.value = selectedRules.value.includes(id)
+    ? selectedRules.value.filter((v) => v !== id)
+    : [...selectedRules.value, id];
+}
+
+function toggleAllRules() {
+  const ids = filteredRules.value.map((r) => r.id);
+  const allSelected = ids.length > 0 && ids.every((id) => selectedRules.value.includes(id));
+  selectedRules.value = allSelected ? [] : ids;
+}
+
+async function bulkDeleteRules() {
+  if (!selectedRules.value.length) return;
+  if (!window.confirm(t("access.bulkDeleteConfirm", { count: selectedRules.value.length }))) {
+    return;
+  }
+  try {
+    await Promise.all(selectedRules.value.map((id) => api.delRule(id)));
+    selectedRules.value = [];
+    await load();
+  } catch (e: any) {
+    notice.value = e?.message || t("common.failed");
+  }
 }
 
 onMounted(load);
@@ -196,10 +242,47 @@ onMounted(load);
         </div>
         <button class="btn-primary" @click="addRule">{{ t("access.add") }}</button>
       </div>
+      <div class="flex flex-wrap items-end gap-2">
+        <div class="min-w-48 flex-1">
+          <label class="label">{{ t("access.search") }}</label>
+          <input v-model="ruleFilter.q" class="input" :placeholder="t('access.searchPlaceholder')" />
+        </div>
+        <div>
+          <label class="label">{{ t("access.action") }}</label>
+          <select v-model="ruleFilter.action" class="input">
+            <option value="all">{{ t("access.all") }}</option>
+            <option value="allow">allow</option>
+            <option value="deny">deny</option>
+          </select>
+        </div>
+        <div>
+          <label class="label">{{ t("access.scope") }}</label>
+          <select v-model="ruleFilter.scope" class="input">
+            <option value="all">{{ t("access.all") }}</option>
+            <option value="ingest">ingest</option>
+            <option value="sync">sync</option>
+          </select>
+        </div>
+        <button
+          class="rounded-lg border border-red-800 px-3 py-2 text-sm text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+          :disabled="selectedRules.length === 0"
+          @click="bulkDeleteRules"
+        >
+          {{ t("access.bulkDelete", { count: selectedRules.length }) }}
+        </button>
+      </div>
       <table class="w-full text-left text-sm">
         <thead class="text-xs text-muted">
           <tr>
-            <th class="py-1">{{ t("access.kind") }}</th>
+            <th class="w-8 py-1">
+              <input
+                type="checkbox"
+                :checked="filteredRules.length > 0 && filteredRules.every((r) => selectedRules.includes(r.id))"
+                :aria-label="t('access.selectAll')"
+                @change="toggleAllRules"
+              />
+            </th>
+            <th>{{ t("access.kind") }}</th>
             <th>{{ t("access.id") }}</th>
             <th>{{ t("access.action") }}</th>
             <th>{{ t("access.scope") }}</th>
@@ -207,9 +290,22 @@ onMounted(load);
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in rules" :key="r.id" class="border-t border-slate-800">
-            <td class="py-1">{{ r.kind }}</td>
-            <td>{{ r.tg_id }}</td>
+          <tr v-for="r in filteredRules" :key="r.id" class="border-t border-slate-800">
+            <td class="py-1">
+              <input
+                type="checkbox"
+                :checked="selectedRules.includes(r.id)"
+                :aria-label="`${t('access.selectRule')} ${r.id}`"
+                @change="toggleRule(r.id)"
+              />
+            </td>
+            <td>{{ r.kind }}</td>
+            <td>
+              <div>{{ r.tg_id }}</div>
+              <div v-if="r.title || r.username" class="text-xs text-muted">
+                {{ r.title || r.username }}
+              </div>
+            </td>
             <td :class="r.action === 'allow' ? 'text-emerald-400' : 'text-red-400'">{{ r.action }}</td>
             <td>{{ r.scope }}</td>
             <td class="text-right">
@@ -217,6 +313,9 @@ onMounted(load);
                 {{ t("common.delete") }}
               </button>
             </td>
+          </tr>
+          <tr v-if="filteredRules.length === 0">
+            <td colspan="6" class="py-3 text-center text-xs text-muted">{{ t("access.noRules") }}</td>
           </tr>
         </tbody>
       </table>

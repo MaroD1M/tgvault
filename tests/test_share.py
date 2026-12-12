@@ -189,6 +189,44 @@ def test_public_read_message_and_folder(auth_client: TestClient, public_client: 
     assert [m["id"] for m in single["messages"]] == [first]
 
 
+def test_share_password_and_view_count(
+    auth_client: TestClient, public_client: TestClient, tmp_path
+):
+    message_id, media_id = _message("protected", with_media=True, tmp_path=tmp_path)
+    created = _create_share(auth_client, "message", message_id, password="secret")
+    token = created["token"]
+    assert created["password_protected"] is True
+
+    assert public_client.get(f"/api/public/share/{token}").status_code == 401
+    assert (
+        public_client.get(
+            f"/api/public/share/{token}", headers={"X-Share-Password": "wrong"}
+        ).status_code
+        == 401
+    )
+    assert (
+        public_client.get(
+            f"/api/public/share/{token}/media/{media_id}"
+        ).status_code
+        == 401
+    )
+
+    resp = public_client.get(
+        f"/api/public/share/{token}", headers={"X-Share-Password": "secret"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["messages"][0]["id"] == message_id
+    assert (
+        public_client.get(
+            f"/api/public/share/{token}/media/{media_id}"
+        ).status_code
+        == 200
+    )
+    items = auth_client.get("/api/share").json()["items"]
+    assert items[0]["view_count"] == 1
+    assert items[0]["last_viewed_at"] is not None
+
+
 def test_public_expired_invalid_and_revoked(
     auth_client: TestClient, public_client: TestClient
 ):

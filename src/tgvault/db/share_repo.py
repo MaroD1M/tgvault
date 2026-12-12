@@ -6,6 +6,7 @@ JSON 友好的字典，不暴露 ``blob_path``/``thumb_path`` 等内部路径。
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -27,6 +28,11 @@ from tgvault.web.serialize import message_dict
 SCOPE_TYPES = {"message", "folder"}
 MAX_EXPIRES_SECONDS = 365 * 24 * 3600
 FOLDER_MESSAGE_LIMIT = 200
+PASSWORD_MAX_LEN = 128
+
+
+class ShareLocked(Exception):
+    """分享需要密码或密码错误。"""
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -67,7 +73,47 @@ def _link_dict(link: ShareLink) -> dict[str, Any]:
         "scope_id": link.scope_id,
         "expires_at": _iso(link.expires_at),
         "created_at": _iso(link.created_at),
+        "password_protected": bool(link.password_hash),
+        "view_count": int(link.view_count or 0),
+        "last_viewed_at": _iso(link.last_viewed_at),
     }
+
+
+def _password_hash(value: str) -> str:
+    from tgvault.web.auth import hash_password
+
+    return hash_password(value)
+
+
+def _password_ok(value: str, stored: str | None) -> bool:
+    if not stored:
+        return True
+    from tgvault.web.auth import verify_password
+
+    return verify_password(value, stored)
+
+
+def _access_cookie(token: str, password_hash: str | None) -> str:
+    raw = f"{token}:{password_hash or ''}".encode()
+    return hashlib.sha256(raw).hexdigest()[:32]
+
+
+def share_cookie_name(token: str) -> str:
+    return f"tgv_share_{token}"
+
+
+def access_cookie_value(token: str, password_hash: str | None) -> str:
+    return _access_cookie(token, password_hash)
+
+
+def access_cookie_for(token: Any) -> str | None:
+    if not token or not isinstance(token, str):
+        return None
+    with session_scope() as db:
+        link = db.get(ShareLink, token)
+        if link is None or not link.password_hash:
+            return None
+        return _access_cookie(token, link.password_hash)
 
 
 def _valid_link(db: Session, token: Any) -> ShareLink | None:
@@ -82,9 +128,16 @@ def _valid_link(db: Session, token: Any) -> ShareLink | None:
     return link
 
 
-def create_share(scope_type: Any, scope_id: Any, expires_in: Any = None) -> dict[str, Any]:
+def create_share(
+    scope_type: Any, scope_id: Any, expires_in: Any = None, password: Any = None
+) -> dict[str, Any]:
     scope_type, scope_id = _normalize_scope(scope_type, scope_id)
     expires_in = _normalize_expires(expires_in)
+    if password is not None and not isinstance(password, str):
+        raise ValueError("password 必须是字符串")
+    password = (password or "").strip()
+    if password and len(password) > PASSWORD_MAX_LEN:
+        raise ValueError(f"password 不能超过 {PASSWORD_MAX_LEN} 个字符")
 
     with session_scope() as db:
         if scope_type == "message":
@@ -100,15 +153,11 @@ def create_share(scope_type: Any, scope_id: Any, expires_in: Any = None) -> dict
             scope_type=scope_type,
             scope_id=scope_id,
             expires_at=expires_at,
+            password_hash=_password_hash(password) if password else None,
         )
         db.add(link)
         db.flush()
-        return {
-            "token": link.token,
-            "scope_type": link.scope_type,
-            "scope_id": link.scope_id,
-            "expires_at": _iso(link.expires_at),
-        }
+        return _link_dict(link)
 
 
 def list_shares() -> list[dict[str, Any]]:
@@ -130,11 +179,24 @@ def revoke_share(token: Any) -> bool:
         return True
 
 
-def resolve_share(token: Any) -> dict[str, Any] | None:
+def record_view(token: Any) -> None:
+    if not token or not isinstance(token, str):
+        return
+    with session_scope() as db:
+        link = _valid_link(db, token)
+        if link is None:
+            return
+        link.view_count = int(link.view_count or 0) + 1
+        link.last_viewed_at = utcnow()
+
+
+def resolve_share(token: Any, password: str | None = None) -> dict[str, Any] | None:
     with session_scope() as db:
         link = _valid_link(db, token)
         if link is None:
             return None
+        if link.password_hash and not _password_ok(password or "", link.password_hash):
+            raise ShareLocked("需要访问密码")
 
         if link.scope_type == "message":
             message = db.scalar(
@@ -164,17 +226,21 @@ def resolve_share(token: Any) -> dict[str, Any] | None:
             "scope_type": link.scope_type,
             "scope_id": link.scope_id,
             "expires_at": _iso(link.expires_at),
+            "password_protected": bool(link.password_hash),
+            "view_count": int(link.view_count or 0),
             "messages": messages,
         }
 
 
-def share_media(token: Any, media_id: Any) -> Media | None:
+def share_media(token: Any, media_id: Any, cookie: str | None = None) -> Media | None:
     if isinstance(media_id, bool) or not isinstance(media_id, int):
         return None
     with session_scope() as db:
         link = _valid_link(db, token)
         if link is None:
             return None
+        if link.password_hash and cookie != _access_cookie(token, link.password_hash):
+            raise ShareLocked("需要访问密码")
 
         if link.scope_type == "message":
             media = db.scalar(

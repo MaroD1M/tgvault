@@ -62,7 +62,7 @@
 
 - **由应用进程作为子进程管理** `telegram-bot-api`（读取数据库中的凭据）：
   - 引导完成/凭据变更 → 应用**热重启**该子进程（先停旧、再起新）。
-  - 子进程退出自动看护重启为**计划**；应用本身由 supervisord 守护。
+  - bot-api 意外退出由应用按 5–60s 退避自动重启；应用本身由 supervisord 守护。
 - supervisord 只负责 `uvicorn`（应用主进程）。环境变量完整时，数据库为空会自动导入并跳过向导。
 - 健康检查包含「Local Bot API 可达」。
 
@@ -75,8 +75,8 @@
 | 区块 | 字段/能力 | 机密 |
 |---|---|---|
 | 常规 | 语言（zh/en，默认 zh）、时区（预设选择）、主题（system/dark/light）、每页条数、单文件上限（0=不额外限制，仍受 2000MB 限制） | 否 |
-| Telegram | Bot Token、api_id、api_hash（Local Bot API）、代理 URL、连接测试、Web Push；更换凭据/代理会热重启 bot-api，历史保留 | 是（加密） |
-| 媒体 | 单文件上限、thumb_max_px、sticker_format、下载/转码并发、磁盘配额、tmp 清理 | 否 |
+| Telegram | Bot Token、api_id、api_hash（Local Bot API）、代理 URL、连接测试；更换凭据/代理会热重启 bot-api，历史保留 | 是（加密） |
+| 媒体 | 单文件上限、thumb_max_px、sticker_format、下载/转码并发、ffmpeg 线程、磁盘配额、tmp 清理 | 否 |
 | 存储备份 | 用量、立即/定时备份、保留数、设置导出/导入 | 部分 |
 | 关于 | 版本、许可证、Python/SQLite、DB 路径 | 否 |
 
@@ -100,7 +100,7 @@
   socks 1080、http 8080。
 - 代理 URL 加密存 `secrets`；proxychains 配置写入 `/data/bot-api/proxychains.conf`（0600）。
 - 保存/清除代理会热重启 bot-api；`proxy_dns` 开启，DNS 也经代理。
-- 范围：**仅 bot-api 的 Telegram 出站**；应用与 `127.0.0.1` 的本地通信直连；Web Push 由应用直接访问浏览器推送服务，不经此代理。
+- 范围：**仅 bot-api 的 Telegram 出站**；应用与 `127.0.0.1` 的本地通信直连。
 - 运行镜像需安装 `proxychains4`（Dockerfile 已包含）；无该工具时会拒绝启用而不是静默直连。
 - 该方式依赖 LD_PRELOAD 拦截 TCP，属于**实验性**；真实 Telegram 连接/性能需实机验证。更稳的替代是网络层
   VPN/透明代理或就近部署 bot-api。
@@ -191,7 +191,7 @@ CREATE TABLE audit_log (
 ### 6.5 UI
 
 - `/access` 访问控制页：模式切换、规则表（新增/删除）、待审批卡片（允许/拒绝）、审计日志、管理员绑定、限流设置。
-- **计划**：规则搜索/筛选/批量删除；消息详情页显示来源放行状态与一键加入白名单。
+- **已实现**：规则搜索/动作/范围筛选/批量删除；消息详情页一键把来源聊天加入允许名单。
 
 ### 6.6 频道/群前提与防滥用
 
@@ -216,7 +216,7 @@ CREATE TABLE audit_log (
 - `setup_token` 会写入 `/data/SETUP_TOKEN` 并出现在引导期日志；不得暴露公网/公开日志，引导完成立即删除。
 - 密钥（`encryption.key`）泄露等于凭据泄露；与备份分开安全保存。
 - 所有密钥字段在 UI 显示为掩码；日志脱敏。
-- 管理操作审计已实现；失败登录限速为**计划**；管理员建议强密码 + 可选 TOTP（P2）。
+- 管理操作审计、失败登录限速（5 次/分钟）已实现；管理员建议强密码 + 可选 TOTP（P2）。
 - 「open」模式有被滥用风险，默认不启用。
 
 ## 9. 验收标准

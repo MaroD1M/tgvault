@@ -16,7 +16,6 @@ src/tgvault/
 │   ├── org_repo.py         # 标签/文件夹/收藏/备注
 │   ├── reminders.py        # 提醒 CRUD/到期查询
 │   ├── share_repo.py       # 分享令牌/公开读取/媒体范围
-│   ├── push_repo.py        # Web Push 订阅
 │   ├── custom_emojis.py    # 自定义表情缓存
 │   └── migrate.py          # Alembic / create_all + 补列 + 搜索索引
 ├── ingest/
@@ -42,11 +41,12 @@ src/tgvault/
 │   ├── system_routes.py    # /api/storage, /api/about, /api/backups, /api/backup
 │   ├── access_routes.py    # /api/access/*
 │   ├── search_routes.py    # /api/search
+│   ├── saved_search_routes.py # /api/saved-searches
+│   ├── bulk_routes.py      # /api/messages/bulk/*
 │   ├── org_routes.py       # /api/tags|folders|favorites|messages/{id}
 │   ├── reminder_routes.py  # /api/messages/{id}/reminder, /api/reminders
 │   ├── custom_emoji_routes.py # /api/custom-emoji/{id}
 │   ├── share_routes.py     # /api/share + /api/public/share/*
-│   ├── push_routes.py      # /api/push/config|subscribe|unsubscribe|test
 │   ├── csrf.py             # 双提交 CSRF 中间件
 │   ├── views.py            # 无 dist 时的占位页
 │   └── ws.py               # WebSocket 实时推送（进程内广播 Hub）
@@ -139,7 +139,7 @@ class MediaRef:
 - 处理链：命令识别/管理员校验 → 访问策略（管理员自动放行）→ `normalize.from_aiogram` → `repository.upsert_message` → 每个 media 入队 `download`（`dedup_key=download:<media_id>`）→ WebSocket 广播。
 - 幂等：`(account_id, tg_chat_id, tg_message_id)` 唯一，重复 update 不重复入库。
 - **相册聚合（已实现）**：按 `media_group_id` 缓冲 0.8s 合并为一条；caption/entities 取首条；按 `message_id` 排序；空/服务消息跳过。
-- **编辑同步（已实现基础）**：`edited_*` 更新 text/caption/entities 与 `edit_date`（相册可按 group 回退定位）；修订历史计划。**删除不追踪**（Bot 收不到删除事件）。
+- **编辑同步（已实现）**：`edited_*` 更新 text/caption/entities 与 `edit_date`，旧内容写入 `message_revisions`；**删除不追踪**（Bot 收不到删除事件）。
 - **限流（已实现）**：识别 429 `retry_after` 退避（ingest 重试 + 任务退避）；按 `ingest_rate_per_min`
   对发送者/聊天做滑动窗口计数，超限丢弃并审计。
 - **管理员命令/审批（已实现）**：私聊内 `/allow /deny /pending /rules /mode`；pending 首次出现时给管理员发
@@ -169,7 +169,7 @@ async def on_message(msg: aiogram.types.Message) -> None: ...
 - 拿 Local Bot API 返回的 `file_path`（本地绝对路径），复制到临时目录后交给 `dedup` 写入 `blobs/`。
 - 统一返回 `DownloadResult(path, sha256, size)`，并更新 `media` 状态机：
   `pending → downloading → ready | failed`。
-- 单文件上限、下载/转码并发与磁盘配额已实现；单任务超时控制仍为计划。
+- 单文件上限、下载/转码并发、磁盘配额、file_unique 复用已实现；单任务超时控制仍为计划。
 
 ### 3.5 `media/dedup.py`
 
@@ -200,7 +200,7 @@ async def on_message(msg: aiogram.types.Message) -> None: ...
 - 已实现页面/路由：聊天流（`/`，cursor 增量加载）、搜索（`/search`）、整理（`/library`：收藏/标签/文件夹/提醒/分享管理 + 详情模态）、独立详情（`/message/{id}`）、公开分享（`/s/{token}`）、设置、访问控制、任务、引导/登录。
 - 已实现页面补充：按来源聊天 `/chat/{id}`；消息流使用 `vue-virtual-scroller` 虚拟滚动。
 - 媒体路由：`/media/{media_id}`（鉴权后直接返回文件或缩略图）；贴纸按转码产物返回。
-- 搜索（已实现）：`db/search.py`（FTS5 trigram / LIKE 回退）；`GET /api/search` 支持 offset/type/chat_id、
+- 搜索（已实现）：`db/search.py`（FTS5 trigram / LIKE 回退）；`GET /api/search` 支持 offset/type/chat_id；保存搜索 + 批量收藏/标签/文件夹/删除/JSON 导出。
   `next_offset`；前端 `/search` 高亮/过滤/加载更多。
 - 整理（已实现）：`db/org_repo.py` + `/api/tags|folders|favorites`、`/api/messages/{id}`、tags/favorite/note、
   文件夹 PATCH 重命名/移动；前端 `/library` 与消息详情模态。
@@ -208,7 +208,7 @@ async def on_message(msg: aiogram.types.Message) -> None: ...
 - 分享（已实现）：`db/share_repo.py` + `/api/share` 与公开 `/api/public/share/{token}`；前端 `/s/{token}` 页。
 - 自定义表情（已实现）：`db/custom_emojis.py` + `/api/custom-emoji/{id}`；实体入队下载、前端 RichText 渲染。
 - 消息列表（已实现）：`GET /api/messages?limit=&cursor=&chat_id=` 按 id 倒序增量加载；`GET /api/chats` 返回来源聊天聚合。
-- 通知（已实现）：`notify_admin_on_ingest` bot 回执；Web Push 订阅/VAPID/新消息推送。
+- 通知（已实现）：`notify_admin_on_ingest` bot 回执。
 
 ### 3.9 `settings/` 与 `web/setup.py`
 
@@ -261,4 +261,4 @@ Browser(SPA) ─► GET /api/messages ─► repository.list_messages ─► JSO
 - `IngestSource` 协议：新增来源（如 RSS、网页）只需实现 `to_message_data()`。
 - `SearchBackend` 协议（**计划**）：SQLite FTS / Meilisearch 可插拔（当前为函数模块）。
 - `StorageBackend` 协议（计划）：本地 / S3 兼容（媒体 blob）。
-- 通知：bot 回执与 Web Push 已实现；Webhook 与可插拔 `Notifier` 协议为计划。
+- 通知：bot 回执已实现；Webhook 与可插拔 `Notifier` 协议为计划。

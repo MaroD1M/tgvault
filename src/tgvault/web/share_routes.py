@@ -10,8 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 
 from tgvault.db import share_repo
 from tgvault.web.auth import require_user
@@ -24,7 +24,10 @@ public_router = APIRouter(prefix="/api/public", tags=["public"])
 def create_share(body: dict[str, Any]) -> dict:
     try:
         return share_repo.create_share(
-            body.get("scope_type"), body.get("scope_id"), body.get("expires_in")
+            body.get("scope_type"),
+            body.get("scope_id"),
+            body.get("expires_in"),
+            body.get("password"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -45,16 +48,40 @@ def revoke_share(token: str) -> dict:
 
 
 @public_router.get("/share/{token}")
-def public_share(token: str) -> dict:
-    data = share_repo.resolve_share(token)
+def public_share(
+    token: str,
+    response: Response,
+    x_share_password: str | None = Header(None, alias="X-Share-Password"),
+) -> dict:
+    try:
+        data = share_repo.resolve_share(token, x_share_password)
+    except share_repo.ShareLocked as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
     if data is None:
         raise HTTPException(status_code=404, detail="分享不存在或已过期")
+    share_repo.record_view(token)
+    cookie = share_repo.access_cookie_for(token)
+    if cookie:
+        response.set_cookie(
+            share_repo.share_cookie_name(token),
+            cookie,
+            max_age=24 * 3600,
+            httponly=True,
+            samesite="lax",
+            path=f"/api/public/share/{token}",
+        )
     return data
 
 
 @public_router.get("/share/{token}/media/{media_id}")
-def public_share_media(token: str, media_id: int, thumb: bool = False) -> Response:
-    row = share_repo.share_media(token, media_id)
+def public_share_media(
+    token: str, media_id: int, request: Request, thumb: bool = False
+) -> Response:
+    cookie = request.cookies.get(share_repo.share_cookie_name(token))
+    try:
+        row = share_repo.share_media(token, media_id, cookie)
+    except share_repo.ShareLocked as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
     if row is None:
         raise HTTPException(status_code=404, detail="媒体不存在")
     use_thumb = bool(thumb and row.thumb_path)

@@ -30,7 +30,7 @@
 | `Ajaxy/telegram-tt` (Web A) | **GPLv3** | 消息气泡/媒体/贴纸渲染实现思路 | 不复制；复制则整体 GPLv3 |
 | `morethanwords/tweb` (Web K) | **GPLv3** | 同上 | 同上 |
 
-> 本项目 UI 采用自研的 **Vue 3 + Tailwind**（shadcn-vue 等组件库为**计划**，不复制 GPLv3 上游代码），
+> 本项目 UI 采用自研的 **Vue 3 + Tailwind + Reka UI 原语**（不复制 GPLv3 上游代码），
 > 避免许可传染，同时保留「像 Telegram」的视觉与交互。
 
 ## 4. 媒体 / 贴纸

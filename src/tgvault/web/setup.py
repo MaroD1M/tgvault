@@ -40,9 +40,9 @@ async def complete(body: dict) -> dict:
     svc.set_admin(username, hash_password(password))
 
     for key in ("bot_token", "api_id", "api_hash"):
-        value = body.get(key)
+        value = str(body.get(key) or "").strip()
         if value:
-            svc.set_secret(key, str(value))
+            svc.set_secret(key, value)
 
     mode = body.get("access_mode", "personal")
     try:

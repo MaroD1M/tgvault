@@ -48,8 +48,8 @@
 | `story` / `paid_media` | 不可靠/需付费，媒体不落地 | 非目标 |
 | 服务消息（pinned、migrate、成员变动、论坛事件等） | 丢弃（无正文/媒体的空消息已跳过） | 忽略 |
 | `link_preview` | 不抓取外链内容 | 忽略 |
-| `reply_to_message` / `quote` | 归档关联与引用文本（见 §5） | 已入库；UI 显示回复徽标/引用块（跳转待补） |
-| `message_thread_id` / `is_topic_message` | 归档主题/线程归属 | 已入库；UI 显示主题徽标（过滤待补） |
+| `reply_to_message` / `quote` | 归档关联与引用文本（见 §5） | 已入库；UI 显示回复徽标/引用块，支持跳转 |
+| `message_thread_id` / `is_topic_message` | 归档主题/线程归属 | 已入库；UI 显示主题徽标并支持按主题过滤 |
 | 自定义 emoji（`custom_emoji` 实体） | `getCustomEmojiStickers` 下载并按贴纸渲染 | 已实现（下载/缓存/`/api/custom-emoji/{id}`） |
 
 ## 4. 文本实体（entities / caption_entities）
@@ -75,9 +75,9 @@
 
 | 能力 | 设计 | 状态 |
 |---|---|---|
-| 回复关系 `reply_to_message_id` | 存字段；UI 显示被回复摘要并可跳转 | 已实现（徽标；详情跳转待补） |
+| 回复关系 `reply_to_message_id` | 存字段；UI 显示被回复摘要并可跳转 | 已实现 |
 | 引用 `quote`（文本/偏移） | 存 `quote_text`；UI 以引用块显示 | 已实现 |
-| 论坛主题 `message_thread_id` / `is_topic_message` | 存字段；按主题聚合浏览（后续） | 已实现（徽标；过滤待补） |
+| 论坛主题 `message_thread_id` / `is_topic_message` | 存字段；按主题过滤浏览 | 已实现 |
 | 相册 `media_group_id` | 0.8s 聚合窗口；取首条 caption/entities；按 `message_id` 排序；单次 `upsert` 多 media；任一项失败不影响其余 | 已实现（基础） |
 | 转发来源 | `forward_origin` 四类归一化 | 已实现 |
 
@@ -87,7 +87,7 @@
 
 | 能力 | Bot 可得性 | 决策 | 状态 |
 |---|---|---|---|
-| 编辑（文本/caption/实体） | 有（`edited_*`） | 更新对应字段与 `edit_date`；修订历史（`message_revisions`）计划 | 已实现（基础） |
+| 编辑（文本/caption/实体） | 有（`edited_*`） | 更新对应字段与 `edit_date`；`message_revisions` 保存历史 | 已实现 |
 | 编辑（媒体替换） | Telegram 不允许替换已发送媒体 | 不处理 | 非目标 |
 | 删除（普通消息） | **无删除更新** | 不追踪；`is_deleted` 仅本地/管理员操作 | 非目标 |
 | 删除（Business） | `deleted_business_messages` | 不做 | 非目标 |
@@ -138,7 +138,7 @@ Web 会话除 `HttpOnly` Cookie 外，还需 CSRF 防护：服务端下发 Cooki
 
 - 需求：`docs/01`（R05 相册、R12 编辑、R28 管理员绑定、NFR14 限流）。
 - 契约/模块：`docs/04`（DTO 字段、相册聚合、编辑、429、webhook）。
-- 存储：`docs/05`（reply/thread/quote、`message_revisions` 计划表）。
+- 存储：`docs/05`（reply/thread/quote、`message_revisions` 已实现）。
 - UI：`docs/07`（实体白名单、文本 spoiler、引用/主题、相册网格）。
 - 设置与访问：`docs/11`（`admin_tg_id`、频道前提、限流）。
 - 手册：`manual/api.md`（CSRF、错误格式、真实/计划接口）、`manual/user-guide.md`（相册/编辑/删除限制、频道/群前提）。

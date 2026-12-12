@@ -23,7 +23,6 @@ _group_buffers: dict[str, list[Any]] = {}
 _group_tasks: dict[str, asyncio.Task] = {}
 _rate_limiter = RateLimiter()
 _notified_message_ids: set[int] = set()
-_pushed_message_ids: set[int] = set()
 
 
 async def get_bot() -> Any:
@@ -96,8 +95,8 @@ def _sender_id(message: Any) -> int | None:
 def _is_admin(message: Any) -> bool:
     from tgvault.settings.service import get_settings_service
 
-    admin_id = get_settings_service().get_admin_tg_id()
-    return admin_id is not None and _sender_id(message) == admin_id
+    admin_ids = get_settings_service().get_admin_tg_ids()
+    return _sender_id(message) in admin_ids
 
 
 def _is_command(message: Any) -> bool:
@@ -170,43 +169,26 @@ async def _notify_admin_message(full: Any, media_count: int) -> None:
         svc = get_settings_service()
         if not svc.get_notify_admin_on_ingest():
             return
-        admin_id = svc.get_admin_tg_id()
-        if admin_id is None:
+        admin_ids = svc.get_admin_tg_ids()
+        if not admin_ids:
             return
         bot = await get_bot()
         if bot is None:
             return
         text = _notification_text(full, media_count, svc.get_language())
-        await bot.send_message(admin_id, text)
-        if msg_id is not None:
+        delivered = False
+        for admin_id in admin_ids:
+            try:
+                await bot.send_message(admin_id, text)
+                delivered = True
+            except Exception as exc:  # noqa: BLE001 - 单个管理员失败不影响其他人
+                log.warning("notify_admin_one_failed", admin_id=admin_id, error=str(exc))
+        if delivered and msg_id is not None:
             _notified_message_ids.add(msg_id)
     except Exception as exc:  # noqa: BLE001
         log.warning("notify_admin_failed", error=str(exc), message_id=msg_id)
 
 
-async def _notify_web_push(full: Any, media_count: int) -> None:
-    """归档成功后按开关向 Web Push 订阅推送；best-effort，且按 message id 去重。"""
-    if full is None:
-        return
-    msg_id = getattr(full, "id", None)
-    if msg_id is not None and msg_id in _pushed_message_ids:
-        return
-    try:
-        from tgvault.db import push_repo
-        from tgvault.settings.service import get_settings_service
-        from tgvault.web import push_routes
-
-        svc = get_settings_service()
-        if not svc.get_web_push_on_ingest():
-            return
-        if not push_repo.list_subscriptions():
-            return
-        payload = push_routes.build_message_payload(full, media_count, svc.get_language())
-        if msg_id is not None:
-            _pushed_message_ids.add(msg_id)
-        await asyncio.to_thread(push_routes.send_to_all, payload)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("web_push_failed", error=str(exc), message_id=msg_id)
 
 
 def _enforce_rate_limit(message: Any) -> dict | None:
@@ -237,8 +219,8 @@ async def _notify_admin_pending(
     try:
         from tgvault.settings.service import get_settings_service
 
-        admin_id = get_settings_service().get_admin_tg_id()
-        if admin_id is None:
+        admin_ids = get_settings_service().get_admin_tg_ids()
+        if not admin_ids:
             return
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -266,7 +248,11 @@ async def _notify_admin_pending(
         bot = await get_bot()
         if bot is None:
             return
-        await bot.send_message(admin_id, text, reply_markup=markup)
+        for admin_id in admin_ids:
+            try:
+                await bot.send_message(admin_id, text, reply_markup=markup)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("pending_notify_one_failed", admin_id=admin_id, error=str(exc))
     except Exception as exc:  # noqa: BLE001
         log.warning("pending_notify_failed", error=str(exc), pending_id=pending_id)
 
@@ -394,7 +380,6 @@ async def process_message(message: Any, *, account_id: int | None = None) -> dic
     _enqueue_custom_emojis(data)
     log.info("ingest_stored", message_id=msg_id, media=media_count)
     await _notify_admin_message(full, media_count)
-    await _notify_web_push(full, media_count)
     return {"decision": "allow", "message_id": msg_id, "media": media_count}
 
 
@@ -437,7 +422,6 @@ async def process_media_group(messages: list[Any], *, account_id: int | None = N
     _enqueue_custom_emojis(base)
     log.info("ingest_album_stored", message_id=msg_id, media=media_count, parts=len(messages))
     await _notify_admin_message(full, media_count)
-    await _notify_web_push(full, media_count)
     return {"decision": "allow", "message_id": msg_id, "media": media_count, "parts": len(messages)}
 
 
@@ -485,7 +469,7 @@ async def _handle_command(message: Any) -> None:
     if name == "start":
         if is_admin:
             await _reply(message, "管理员已绑定。" if lang == "zh" else "Admin bound.")
-        elif svc.get_admin_tg_id() is None:
+        elif not svc.get_admin_tg_ids():
             await _reply(
                 message,
                 "请在 Web「设置 → 访问控制」绑定管理员 Telegram ID。"
@@ -519,9 +503,9 @@ async def _on_callback(callback: Any) -> None:
 
         svc = get_settings_service()
         lang = svc.get_language()
-        admin_id = svc.get_admin_tg_id()
+        admin_ids = svc.get_admin_tg_ids()
         clicker = getattr(getattr(callback, "from_user", None), "id", None)
-        if admin_id is None or clicker != admin_id:
+        if clicker not in admin_ids:
             await _answer_callback(callback, "无权限。" if lang == "zh" else "Not authorized.")
             return
 
@@ -676,7 +660,6 @@ async def stop() -> None:
     _group_buffers.clear()
     _rate_limiter.clear()
     _notified_message_ids.clear()
-    _pushed_message_ids.clear()
     if task is not None and not task.done():
         task.cancel()
         try:

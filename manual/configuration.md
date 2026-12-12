@@ -61,8 +61,8 @@ TGV_WEB_PASSWORD=...
 | Tab | 内容 |
 |---|---|
 | 常规 | 语言（中文/English）、时区（预设选择）、主题（system/dark/light）、分页、单文件上限（0=不额外限制，仍受 2000MB 限制） |
-| Telegram | Bot Token、api_id/api_hash（Local Bot API）、代理 URL、连接测试、Web Push（HTTPS/localhost） |
-| 媒体 | 单文件上限、缩略图尺寸、贴纸格式、下载/转码并发、磁盘配额、临时文件 TTL |
+| Telegram | Bot Token、api_id/api_hash（Local Bot API）、代理 URL、连接测试 |
+| 媒体 | 单文件上限、缩略图尺寸、贴纸格式、下载/转码并发、ffmpeg 线程、磁盘配额、临时文件 TTL |
 | 存储备份 | 用量、立即/定时备份、保留数、设置导出/导入 |
 | 关于 | 版本、许可证、Python/SQLite、DB 路径 |
 
@@ -70,14 +70,14 @@ TGV_WEB_PASSWORD=...
 
 | 页面 | 内容 |
 |---|---|
-| `/access` | 访问模式、白名单规则、待审批、审计日志、管理员 Telegram ID（`admin_tg_id`）、入库限流（`ingest_rate_per_min`） |
+| `/access` | 访问模式、白名单搜索/筛选/批量、待审批、审计、多个管理员 ID（逗号分隔）、入库限流 |
 | `/jobs` | 队列状态、失败重试 |
 
 > 设置导出/导入仅包含非机密 settings；代理与 bot 凭据不回显、不导出。
 
 > 本产品**仅 Bot 身份（单 Bot）**：没有个人号/MTProto 登录；`api_id/api_hash` 只用于自建 Local Bot API。
 > 同一时间仅运行一个 Bot；可在设置中更换 Bot Token / API 凭据（热重启 bot-api，历史归档保留，新消息由新 Bot 接收）。
-> 管理员需在「访问控制」页填写 `admin_tg_id`（绑定后给 bot 发 `/start` 可确认）；
+> 管理员需在「访问控制」页填写 `admin_tg_id`（多个用逗号分隔；绑定后给 bot 发 `/start` 可确认）；
 > 否则管理员入库放行与 bot 命令/内联审批不可用。
 
 ### 4.1 应用内代理
@@ -102,7 +102,7 @@ Docker 部署下无需额外数据库服务。
 
 - **访问模式**：`personal`（仅管理员）/ `allowlist`（白名单）/ `open`（全部允许，谨慎）。
 - **待审批**：未知用户/频道/群组首次触发时进入列表，可「允许 / 拒绝」。
-- **规则**：按 `user/chat/channel/group` + `ingest/sync` 维度管理，可新增/删除（搜索/批量删除为计划）。
+- **规则**：按 `user/chat/channel/group` + `ingest/sync` 维度管理，可搜索/筛选/批量删除；管理员 ID 支持逗号分隔多个。
 - **管理命令**（bot，管理员可用）：`/allow @user`、`/allow <chat_id>`、`/deny ...`、
   `/pending`、`/rules`、`/mode personal|allowlist|open`。
 - **审计日志**：记录所有放行/拒绝/设置变更。

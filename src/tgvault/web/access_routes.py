@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 
 from tgvault.access import pending as pending_mod
+from tgvault.db.models import Chat, Message
+from tgvault.db.session import session_scope
 from tgvault.settings.service import get_settings_service
 from tgvault.web.auth import require_user
 
@@ -22,7 +25,8 @@ def _req(r) -> dict:
 def _rule(r) -> dict:
     return {
         "id": r.id, "kind": r.kind, "tg_id": r.tg_id, "username": r.username,
-        "action": r.action, "scope": r.scope, "title": r.title, "created_at": r.created_at,
+        "action": r.action, "scope": r.scope, "title": r.title,
+        "created_at": r.created_at,
     }
 
 
@@ -55,6 +59,32 @@ def add_rule(body: dict, user: str = Depends(require_user)) -> dict:
         title=body.get("title"), actor=user,
     )
     return {"id": rid}
+
+
+@router.post("/rules/from-message/{message_id}")
+def allow_message_source(message_id: int, user: str = Depends(require_user)) -> dict:
+    """把某条已归档消息的来源聊天加入 allowlist。"""
+    with session_scope() as db:
+        message = db.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status_code=404, detail="消息不存在")
+        chat = db.scalar(
+            select(Chat).where(
+                Chat.account_id == message.account_id,
+                Chat.tg_chat_id == message.tg_chat_id,
+            )
+        )
+        if chat is not None and chat.type in ("channel", "group", "supergroup"):
+            kind = "channel" if chat.type == "channel" else "group"
+        else:
+            kind = "user"
+        tg_id = message.tg_chat_id
+        username = chat.username if chat is not None else None
+        title = chat.title if chat is not None else None
+    rule_id = pending_mod.add_rule(
+        kind, tg_id, "allow", username=username, title=title, actor=user
+    )
+    return {"id": rule_id, "kind": kind, "tg_id": tg_id, "title": title}
 
 
 @router.delete("/rules/{rule_id}")

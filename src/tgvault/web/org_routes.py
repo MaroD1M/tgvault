@@ -6,8 +6,11 @@ SPA 兜底路由之前 ``router.include_router(org_router)``。
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
 
+from tgvault.access import pending as pending_mod
 from tgvault.db import org_repo
 from tgvault.web.auth import require_user
 from tgvault.web.serialize import message_dict
@@ -142,6 +145,64 @@ def delete_folder(folder_id: int) -> dict:
     except LookupError as exc:
         raise _not_found(exc) from exc
     return {"ok": True}
+
+
+@router.get("/messages/lookup")
+def lookup_message(chat_id: int, tg_id: int) -> dict:
+    from tgvault.db.repository import lookup_message_id
+
+    local_id = lookup_message_id(chat_id, tg_id)
+    if local_id is None:
+        raise HTTPException(status_code=404, detail="关联消息未归档")
+    return {"id": local_id}
+
+
+@router.delete("/messages/{message_id}")
+def delete_message(message_id: int, user: str = Depends(require_user)) -> dict:
+    from tgvault.db.repository import delete_message as _delete
+
+    result = _delete(message_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="消息不存在")
+    removed = 0
+    for raw in result["blob_paths"] + result["thumb_paths"]:
+        path = Path(raw)
+        try:
+            path.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    pending_mod.audit(
+        "message.delete",
+        actor=user,
+        target=f"message:{message_id}",
+        detail=f"files={removed} shares={result['share_links']}",
+    )
+    return {"ok": True, "deleted_files": removed, "share_links": result["share_links"]}
+
+
+@router.get("/messages/{message_id}/revisions")
+def list_revisions(message_id: int) -> dict:
+    from tgvault.db import repository
+
+    if repository.get_message(message_id) is None:
+        raise HTTPException(status_code=404, detail="消息不存在")
+    rows = repository.list_message_revisions(message_id)
+    return {
+        "items": [
+            {
+                "id": row.id,
+                "text": row.text,
+                "caption": row.caption,
+                "entities": row.entities_json or [],
+                "caption_entities": row.caption_entities_json or [],
+                "quote_text": row.quote_text,
+                "edit_date": row.edit_date.isoformat() if row.edit_date else None,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.get("/messages/{message_id}")

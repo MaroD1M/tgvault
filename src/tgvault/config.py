@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     thumb_max_px: int = 512
     download_concurrency: int = 3
     transcode_concurrency: int = 2
+    ffmpeg_threads: int = 0
     sticker_format: Literal["webp", "gif"] = "webp"
 
     # Logging
@@ -96,6 +97,7 @@ _YAML_FIELD_MAP: dict[str, str] = {
     "media.thumb_max_px": "thumb_max_px",
     "media.download_concurrency": "download_concurrency",
     "media.transcode_concurrency": "transcode_concurrency",
+    "media.ffmpeg_threads": "ffmpeg_threads",
     "media.sticker_format": "sticker_format",
     "logging.level": "log_level",
 }

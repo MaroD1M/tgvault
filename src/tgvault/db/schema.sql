@@ -139,6 +139,19 @@ CREATE TABLE IF NOT EXISTS reminders (
 );
 CREATE INDEX IF NOT EXISTS ix_reminders_sent_remind ON reminders(sent_at, remind_at);
 
+CREATE TABLE IF NOT EXISTS message_revisions (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id             INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    text                   TEXT,
+    caption                TEXT,
+    entities_json          TEXT,
+    caption_entities_json  TEXT,
+    quote_text             TEXT,
+    edit_date              TEXT,
+    created_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_message_revisions_message ON message_revisions(message_id);
+
 CREATE TABLE IF NOT EXISTS jobs (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     type         TEXT NOT NULL,
@@ -166,6 +179,15 @@ CREATE TABLE IF NOT EXISTS sync_state (
     PRIMARY KEY (account_id, tg_chat_id)
 );
 
+CREATE TABLE IF NOT EXISTS saved_searches (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL UNIQUE,
+    query        TEXT NOT NULL,
+    filters_json TEXT,
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
 CREATE TABLE IF NOT EXISTS share_links (
     token      TEXT PRIMARY KEY,
     scope_type TEXT NOT NULL,
@@ -188,16 +210,6 @@ CREATE TABLE IF NOT EXISTS secrets (
 CREATE TABLE IF NOT EXISTS app_state (
     key   TEXT PRIMARY KEY,
     value TEXT
-);
-
-CREATE TABLE IF NOT EXISTS push_subscriptions (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    endpoint        TEXT NOT NULL UNIQUE,
-    p256dh          TEXT NOT NULL,
-    auth            TEXT NOT NULL,
-    user_agent      TEXT,
-    created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    last_success_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS access_rules (

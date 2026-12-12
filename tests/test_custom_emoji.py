@@ -59,7 +59,7 @@ def test_alembic_0003_creates_custom_emojis(tmp_path, monkeypatch):
         version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
 
     assert "custom_emojis" in tables
-    assert version == "0004"
+    assert version == "0008"
     assert {
         "custom_emoji_id",
         "blob_path",
